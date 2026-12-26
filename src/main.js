@@ -98,6 +98,7 @@ async function boot() {
   buildWeapon();
   console.log('boot: weapon ok');
   bots = new Bots(scene, assets, colliders, { onKill: onBotKilled, onPlayerHit: onPlayerHit, sfx, count: LOW ? 3 : 5 });
+  bots.mountGuns(() => gunModelForBot('mpx'));
   console.log('boot: bots ok');
   resetMatch();
   console.log('boot: match ok');
@@ -191,6 +192,19 @@ function enterImmersive() {
 }
 
 // ------------------------------------------------------------------ weapon
+/** a clean copy of the equipped-weapon model, already normalised and centred, barrel along +Z */
+function gunModelForBot(id) {
+  const i = WEAPONS.findIndex(w => w.id === id);
+  const h = i >= 0 && weaponRig.userData.holders ? weaponRig.userData.holders[i] : null;
+  const src = h && h.children[0];
+  if (!src) return null;
+  const g = src.clone(true);
+  g.position.set(0, 0, 0);
+  g.rotation.set(0, 0, 0);
+  g.traverse(o => { if (o.isMesh) { o.castShadow = false; o.frustumCulled = false; if (o.material) o.material = o.material.clone(); } });
+  return g;
+}
+
 function buildWeapon() {
   weaponRig = new THREE.Group();
   weaponScene = new THREE.Scene();

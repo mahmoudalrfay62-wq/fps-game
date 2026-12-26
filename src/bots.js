@@ -7,9 +7,9 @@ const NAMES = ['أحمد', 'كريم', 'سمير', 'طارق', 'يوسف', 'حس
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 // the rifle a bot carries in its right hand (tunable from the URL while building)
 const _P = new URLSearchParams(location.search);
-const GUN_ROT = (_P.get('gunrot') || '0,0,0').split(',').map(Number);
-const GUN_POS = (_P.get('gunpos') || '0,0,0').split(',').map(Number);
-const GUN_LEN = Number(_P.get('gunlen') || 0.62);
+const GUN_ROT = (_P.get('gunrot') || '0.10,-0.55,0.14').split(',').map(Number);
+const GUN_POS = (_P.get('gunpos') || '-0.21,1.09,0.24').split(',').map(Number);
+const GUN_LEN = Number(_P.get('gunlen') || 0.68);
 const rayDown = new THREE.Vector3(0, -1, 0);
 
 function sphereHit(origin, dir, center, radius) {
@@ -74,20 +74,6 @@ export class Bots {
       });
       // rifle carried at the chest, in the bot's own space: the arm poses in the gun clips
       // already hold the hands out front, so the gun sits where the hands are
-      const gunSrc = this.assets.gltf.mpx;
-      if (gunSrc) {
-        const gun = gunSrc.scene.clone(true);
-        gun.traverse(o => { if (o.isMesh) { o.castShadow = false; o.frustumCulled = false; o.material = o.material.clone(); } });
-        const gb = new THREE.Box3().setFromObject(gun), gs = gb.getSize(new THREE.Vector3());
-        gun.scale.setScalar(GUN_LEN / Math.max(gs.x, gs.y, gs.z));
-        gun.position.sub(new THREE.Box3().setFromObject(gun).getCenter(new THREE.Vector3()));
-        const gh = new THREE.Group();
-        gh.name = 'botgun';
-        gh.position.set(GUN_POS[0] || -0.15, GUN_POS[1] || 1.30, GUN_POS[2] || 0.26);
-        gh.rotation.set(GUN_ROT[0], GUN_ROT[1], GUN_ROT[2]);
-        gh.add(gun);
-        mesh.add(gh);
-      }
       this.scene.add(mesh);
       const mixer = new THREE.AnimationMixer(mesh);
       const acts = {};
@@ -121,6 +107,22 @@ export class Bots {
       b.mesh.rotation.set(0, Math.random() * 6.28, 0);
       b.mesh.visible = true;
       this.play(b, 'idle');
+    }
+  }
+
+  /** give every bot a rifle in its hands: the model comes from the weapon rig, already normalised */
+  mountGuns(makeGun) {
+    for (const b of this.list) {
+      const src = makeGun();
+      if (!src) continue;
+      const gh = new THREE.Group();
+      gh.name = 'botgun';
+      gh.add(src);
+      gh.scale.setScalar(GUN_LEN / 0.47);          // the rig's MPX is 0.47 m long
+      gh.rotation.set(GUN_ROT[0], GUN_ROT[1], GUN_ROT[2]);
+      gh.position.set(GUN_POS[0], GUN_POS[1], GUN_POS[2]);
+      b.mesh.add(gh);
+      b.gh = gh;
     }
   }
 
