@@ -118,6 +118,10 @@ async function boot() {
   addEventListener('resize', layout);
   addEventListener('orientationchange', () => setTimeout(layout, 120));
   try { if (screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener('change', () => setTimeout(layout, 150)); } catch (e) {}
+  // offline shell: on a hotspot with no internet the guest must still load the game
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
   wireSettings();
   wireLan();
   layout();
@@ -270,6 +274,7 @@ const lanShow = (step, code, editable) => {
   const c = $('lanCode');
   c.value = code || '';
   c.readOnly = !editable;
+  showQR(code || '');
   if (code) { c.focus(); c.select(); }
   else if (editable) c.focus();
 };
@@ -327,15 +332,15 @@ async function lanHost() {
   try {
     const code = await lan.offer();
     lanStep = 'host-wait-answer';
-    lanShow('١) الكود ده ابعته للتليفون التاني (انسخه وابعته في تليجرام أو واتساب). ٢) لما يرجعلك كود الرد، الصقه هنا واضغط «تم الاتصال».', code, false);
-    lanStat('مستني كود الرد');
+    lanShow('١) اعرض الكود ده للتليفون التاني عشان يمسحه بكاميرا اللعبة. ٢) الضيف هيعرض كود رد — اضغط «امسح QR بالكاميرا» هنا وامسحه. اللعبة هتبدأ لوحدها.', code, false);
+    lanStat('مستني التليفون التاني');
   } catch (e) { lanStat('مش قادر أجهز الاتصال'); }
 }
 
 async function lanJoin() {
   lan = new Lan(); lanRole = 'guest'; lanStep = 'guest-input';
-  lanShow('الصق كود الاستضافة اللي جالك من التليفون الأول هنا، وبعدين اضغط «كمّل».', '', true);
-  lanStat('مستني كود الاستضافة');
+  lanShow('امسح الـQR اللي على شاشة التليفون التاني بزرار «امسح QR بالكاميرا». لو الكاميرا مش شغالة، الصق الكود في الخانة اللي تحت واضغط «كمّل».', '', true);
+  lanStat('مستني تمسح الكود');
 }
 
 async function lanGo() {
@@ -346,8 +351,8 @@ async function lanGo() {
       lanStat('بجهز كود الرد…');
       const ans = await lan.answer(val);
       lanStep = 'guest-wait-open';
-      lanShow('ابعت الكود ده تاني للتليفون الأول (انسخه وابعته). أول ما يوصله ويتصل، اللعبة هتبدأ لوحدها.', ans, false);
-      lanStat('مستني التليفون الأول يكمّل');
+      lanShow('دلوقتي اعرض الكود ده للتليفون الأول يمسحه بكاميرا اللعبة. أول ما يمسحه، اللعبة هتبدأ لوحدها.', ans, false);
+      lanStat('مستني التليفون الأول يمسح الكود');
       lanWaitOpen();
     } else if (lanStep === 'host-wait-answer') {
       if (val.length < 40) { lanStat('الصق كود الرد في الخانة الأول'); return; }
@@ -358,6 +363,67 @@ async function lanGo() {
   } catch (e) {
     lanStat('الكود مش مفهوم. اتأكد إنك ناسخه كله.');
   }
+}
+
+const loadScript = src => new Promise((res, rej) => {
+  const have = document.querySelector(`script[data-src="${src}"]`);
+  if (have) return res();
+  const el = document.createElement('script');
+  el.src = src; el.dataset.src = src;
+  el.onload = res; el.onerror = () => rej(new Error('script ' + src));
+  document.head.appendChild(el);
+});
+
+/** draw a code as a QR the other phone can just point at */
+async function showQR(text) {
+  const box = $('lanQR');
+  if (!box) return;
+  box.innerHTML = '';
+  if (!text) return;
+  try {
+    await loadScript('./assets/lib/qr/qrcode.js');
+    const q = window.qrcode(0, 'L');
+    q.addData(text); q.make();
+    box.innerHTML = q.createSvgTag({ cellSize: 3, margin: 1 });
+  } catch (e) { /* the text code below is the fallback */ }
+}
+
+let scanStream = null;
+function stopScan() {
+  try { scanStream && scanStream.getTracks().forEach(t => t.stop()); } catch (e) {}
+  scanStream = null;
+  const ov = $('scanOv'); if (ov) ov.classList.add('hidden');
+}
+
+async function scanQR() {
+  const ov = $('scanOv'), video = $('scanVid');
+  try {
+    await loadScript('./assets/lib/qr/jsQR.js');
+    scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+  } catch (e) { lanStat('مش قادر أفتح الكاميرا — الصق الكود يدوي'); return; }
+  ov.classList.remove('hidden');
+  video.srcObject = scanStream;
+  try { await video.play(); } catch (e) {}
+  const cv = document.createElement('canvas');
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  const tick = () => {
+    if (!scanStream) return;
+    if (video.videoWidth) {
+      cv.width = video.videoWidth; cv.height = video.videoHeight;
+      ctx.drawImage(video, 0, 0);
+      const d = ctx.getImageData(0, 0, cv.width, cv.height);
+      const r = window.jsQR && window.jsQR(d.data, cv.width, cv.height, { inversionAttempts: 'dontInvert' });
+      if (r && r.data) {
+        stopScan();
+        $('lanCode').value = r.data;
+        lanStat('اتقرأ الكود');
+        lanGo();
+        return;
+      }
+    }
+    requestAnimationFrame(tick);
+  };
+  tick();
 }
 
 function wireLan() {
@@ -371,7 +437,10 @@ function wireLan() {
     catch (e) { $('lanCode').select(); lanStat('اضغط نسخ من لوحة المفاتيح'); }
   };
   if (g) g.onclick = () => lanGo();
-  if (x) x.onclick = () => { $('lanBox').classList.add('hidden'); lanStat(''); if (lan) lan.close(); };
+  const sc = $('lanScan'), sx = $('scanCancel');
+  if (sc) sc.onclick = () => scanQR();
+  if (sx) sx.onclick = () => stopScan();
+  if (x) x.onclick = () => { $('lanBox').classList.add('hidden'); lanStat(''); stopScan(); if (lan) lan.close(); };
 }
 
 function layout() {

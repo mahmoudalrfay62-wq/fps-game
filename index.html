@@ -57,13 +57,13 @@
   <!-- touch controls: shown only on touch devices -->
   <div id="touch">
     <div id="stickBase"><div id="stickKnob"></div></div>
-    <button id="btnFire" class="tbtn">ضرب</button>
-    <button id="btnAim" class="tbtn">سكوب</button>
+    <button id="btnFire" class="tbtn" aria-label="ضرب"><img class="bi" src="./assets/ui/btn/heavy-bullets.svg" alt=""></button>
+    <button id="btnAim" class="tbtn" aria-label="سكوب"><img class="bi" src="./assets/ui/btn/crosshair.svg" alt=""></button>
     <button id="btnGear" class="tbtn gear">⚙</button>
-    <button id="btnReload" class="tbtn small">تعبئة</button>
-    <button id="btnCrouch" class="tbtn small">توطي</button>
-    <button id="btnProne" class="tbtn small">نوم</button>
-    <button id="btnWeapon" class="tbtn small">سلاح</button>
+    <button id="btnReload" class="tbtn small" aria-label="تعبئة"><img class="bi" src="./assets/ui/btn/reload-gun-barrel.svg" alt=""></button>
+    <button id="btnCrouch" class="tbtn small" aria-label="توطي"><img class="bi" src="./assets/ui/btn/kneeling.svg" alt=""></button>
+    <button id="btnProne" class="tbtn small" aria-label="نوم"><img class="bi prone" src="./assets/ui/btn/kneeling.svg" alt=""></button>
+    <button id="btnWeapon" class="tbtn small" aria-label="سلاح"><img class="bi" src="./assets/ui/btn/gun-stock.svg" alt=""></button>
   </div>
 </div>
 
@@ -85,8 +85,10 @@
     <button id="btnLanJoin" class="ghost">انضمام بكود</button>
     <div id="lanBox" class="hidden">
       <div id="lanStep" class="lanStep"></div>
+      <div id="lanQR"></div>
       <textarea id="lanCode" spellcheck="false" autocomplete="off"></textarea>
       <div class="lanBtns">
+        <button id="lanScan" class="mini">امسح QR بالكاميرا</button>
         <button id="lanCopy" class="mini">انسخ الكود</button>
         <button id="lanGo" class="mini">كمّل</button>
         <button id="lanCancel" class="mini">إلغاء</button>
@@ -99,6 +101,11 @@
       <div><b>Click</b> ضرب</div><div><b>Esc</b> خروج</div>
     </div>
     <div id="netStat" class="netstat"></div>
+    <div id="scanOv" class="hidden">
+      <video id="scanVid" playsinline muted></video>
+      <div class="scanHint">وجّه الكاميرا ناحية كود QR</div>
+      <button id="scanCancel" class="mini">إلغاء</button>
+    </div>
   </div>
 </div>
 
