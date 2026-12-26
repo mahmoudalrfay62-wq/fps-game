@@ -25,6 +25,11 @@ Every file below was downloaded from the URL shown, under the licence shown.
 | concrete_wall_008 | `tex/concrete_rough.jpg` | Poly Haven | CC0 | https://polyhaven.com/a/concrete_wall_008 |
 | crosshair-pack | `ui/crosshair/*` | Kenney | CC0 | https://kenney.nl/assets/crosshair-pack |
 | game-icons | `ui/icons/*` | Kenney | CC0 | https://kenney.nl/assets/game-icons |
+| game-icons.net | `ui/btn/heavy-bullets.svg` | Lorc | CC BY 3.0 | https://game-icons.net/1x1/lorc/heavy-bullets.html |
+| game-icons.net | `ui/btn/crosshair.svg` | Delapouite | CC BY 3.0 | https://game-icons.net/1x1/delapouite/crosshair.html |
+| game-icons.net | `ui/btn/reload-gun-barrel.svg` | Delapouite | CC BY 3.0 | https://game-icons.net/1x1/delapouite/reload-gun-barrel.html |
+| game-icons.net | `ui/btn/kneeling.svg` | Delapouite | CC BY 3.0 | https://game-icons.net/1x1/delapouite/kneeling.html |
+| game-icons.net | `ui/btn/gun-stock.svg` | Delapouite | CC BY 3.0 | https://game-icons.net/1x1/delapouite/gun-stock.html |
 | impact-sounds | `audio/impact/*` | Kenney | CC0 | https://kenney.nl/assets/impact-sounds |
 | sci-fi-sounds | `audio/scifi/*` | Kenney | CC0 | https://kenney.nl/assets/sci-fi-sounds |
 | particle-pack | `ui/particles/*` | Kenney | CC0 | https://kenney.nl/assets/particle-pack |
@@ -67,3 +72,10 @@ Every file below was downloaded from the URL shown, under the licence shown.
 ## Derived files
 - `models/*.glb` for Poly Haven entries are the downloaded `.gltf` + textures packed into one GLB and resized to 512px WebP at build time (no repaint, no added geometry).
 - `tex/*.jpg` are the downloaded Poly Haven textures resized to 512px.
+
+## Attribution (CC BY 3.0)
+
+The five on-screen button icons under `ui/btn/` come from game-icons.net and are licensed
+CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/). Authors: Lorc (heavy-bullets),
+Delapouite (crosshair, reload-gun-barrel, kneeling, gun-stock). Each file is used unmodified
+except for the removal of the icon's background rectangle.

@@ -120,7 +120,12 @@ async function boot() {
   try { if (screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener('change', () => setTimeout(layout, 150)); } catch (e) {}
   // offline shell: on a hotspot with no internet the guest must still load the game
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    // updateViaCache:'none' — never let the phone's HTTP cache hide a new sw.js,
+    // otherwise a published build never reaches him.
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+      .then(r => { const u = () => r.update().catch(() => {}); setTimeout(u, 1500);
+        addEventListener('visibilitychange', () => { if (!document.hidden) u(); }); })
+      .catch(() => {});
   }
   wireSettings();
   wireLan();
