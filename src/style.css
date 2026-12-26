@@ -155,3 +155,21 @@ body.touch #bottomRight{bottom:calc(150px + var(--cb))}
   background:radial-gradient(circle at 50% 42%,rgba(255,255,255,.16),rgba(255,255,255,.06));
   border-color:rgba(255,255,255,.34)}
 #btnReload.on{background:radial-gradient(circle at 50% 42%,rgba(255,255,255,.34),rgba(255,255,255,.14))}
+/* extra touch buttons: crouch, prone, weapon */
+#btnCrouch{right:calc(30px + var(--cr));bottom:calc(132px + var(--cb));width:58px;height:58px;font-size:12px;color:#dfe7ee;
+  background:radial-gradient(circle at 50% 42%,rgba(255,255,255,.16),rgba(255,255,255,.06));border-color:rgba(255,255,255,.34)}
+#btnProne{right:calc(96px + var(--cr));bottom:calc(132px + var(--cb));width:58px;height:58px;font-size:12px;color:#dfe7ee;
+  background:radial-gradient(circle at 50% 42%,rgba(255,255,255,.16),rgba(255,255,255,.06));border-color:rgba(255,255,255,.34)}
+#btnWeapon{right:calc(162px + var(--cr));bottom:calc(132px + var(--cb));width:58px;height:58px;font-size:12px;color:var(--accent2);
+  background:radial-gradient(circle at 50% 42%,rgba(255,209,102,.20),rgba(255,209,102,.07));border-color:rgba(255,209,102,.42)}
+#btnCrouch.on,#btnProne.on{opacity:1;color:#fff;border-color:var(--accent);
+  background:radial-gradient(circle at 50% 42%,rgba(255,122,47,.55),rgba(255,122,47,.24))}
+.tbtn.hit{opacity:1;transform:scale(.94)}
+/* on a phone the ammo block moves up under the clock so the button column owns the corner */
+body.touch #bottomRight{top:calc(58px + var(--sat));bottom:auto;right:calc(12px + var(--cr));min-width:0;padding:4px 10px 6px 16px}
+body.touch #ammoMag{font-size:36px}
+body.touch #ammoSlash{font-size:19px}
+body.touch #ammoRes{font-size:17px}
+body.touch #wname{font-size:11px;letter-spacing:2px}
+body.touch #killfeed{right:auto;left:calc(12px + var(--cl));align-items:flex-start;top:calc(58px + var(--sat))}
+body.touch #bottomLeft{bottom:calc(196px + var(--cb))}

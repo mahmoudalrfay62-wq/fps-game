@@ -14,6 +14,8 @@ const A = './assets/';
 const MODELS = {
   mpx: 'models/gun-mpx.glb',
   sniper: 'models/sniper-ph.glb',
+  p320: 'models/gun-p320.glb',
+  precision: 'models/gun-precision.glb',
   swat: 'models/char-swat.glb',
   chainlink: 'models/chainlink.glb',
   barrier: 'models/barrier-1.glb',

@@ -7,6 +7,7 @@ import { Net } from './net.js';
 import { clone as skelClone } from 'three/addons/utils/SkeletonUtils.js';
 
 const $ = id => document.getElementById(id);
+const W = () => WEAPONS[state.weapon];
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 const CFG = {
@@ -17,10 +18,22 @@ const CFG = {
   reloadTime: 2.05, matchTime: 300, scoreToWin: 30,
 };
 
+const WEAPONS = [
+  { id:'mpx',    name:'MPX',    glb:'mpx',       len:0.47, pos:[0.175,-0.215,-0.54], dmg:26,  rpm:750, mag:30, reserve:150, reload:2.05, kick:1.00, spread:0.0042, recoil:0.9 },
+  { id:'p320',   name:'P320',   glb:'p320',      len:0.30, pos:[0.170,-0.215,-0.46], dmg:34,  rpm:430, mag:17, reserve:102, reload:1.55, kick:1.15, spread:0.0060, recoil:1.1, vs:0.62 },
+  { id:'prec',   name:'M4',     glb:'precision', len:0.62, pos:[0.168,-0.190,-0.52], dmg:40,  rpm:520, mag:20, reserve:120, reload:2.35, kick:1.25, spread:0.0035, recoil:1.2, vs:1.55 },
+];
+const STANCE = {
+  stand:  { eye: 1.68, speed: 5.4, sprint: 8.2 },
+  crouch: { eye: 1.15, speed: 2.6, sprint: 2.6 },
+  prone:  { eye: 0.55, speed: 1.15, sprint: 1.15 },
+};
+
 const state = {
   phase: 'load', hp: 100, alive: true,
   score: { you: 0, them: 0 }, timeLeft: CFG.matchTime,
-  ammo: CFG.magSize, reserve: CFG.reserve, reloading: false,
+  ammo: WEAPONS[0].mag, reserve: WEAPONS[0].reserve, reloading: false,
+  weapon: 0, stance: 'stand', raise: 0,
   kills: 0, deaths: 0, streak: 0, bestStreak: 0,
   online: null, paused: false,
 };
@@ -111,6 +124,9 @@ async function boot() {
     end: w => endMatch(w),
     hurt: d => onPlayerHit(d),
     reload: () => reload(),
+    stance: s => setStance(s),
+    weapon: i => switchWeapon(i),
+    weapons: () => WEAPONS.map((w, i) => ({ id: w.id, name: w.name, equipped: i === state.weapon, mag: i === state.weapon ? state.ammo : (state.mags ? state.mags[i].mag : w.mag) })),
     flash: () => { muzzle.material.opacity = 1; weaponRig.userData.flashLight.intensity = 9; },
     holdFlash: true,
     tick: (n = 1, dt = 1 / 60) => { for (let i = 0; i < n; i++) simulate(dt); return state.frames; },
@@ -121,6 +137,12 @@ async function boot() {
     remotes: () => remotes.size,
     info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, frames: state.frames }),
     quality: { low: LOW, pixelRatio: renderer.getPixelRatio(), bots: bots.list.length },
+    rig: () => ({ holders: weaponRig.userData.holders }),
+    rigBase: (k, v) => { const h = weaponRig.userData.holders[k]; if (!h) return;
+      h.position.set(0.17, -0.21, v.z);
+      weaponRig.userData.base.set(0.17, -0.21, v.z);
+      weaponRig.userData.baseRot.copy(h.rotation);
+      const sc = h.children[0]; if (sc && v.vs) { /* scale handled in build */ } },
     sceneInfo: () => { renderer.autoClear = true; renderer.render(scene, camera); return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles }; },
     view: () => ({ w: renderer.domElement.clientWidth, h: renderer.domElement.clientHeight, rot: document.documentElement.classList.contains('rot'), iw: innerWidth, ih: innerHeight }),
     touch: { move: tMove, look: tLook },
@@ -181,36 +203,71 @@ function buildWeapon() {
   const wd3 = new THREE.DirectionalLight(0xffffff, 2.2); wd3.position.set(0.6, 0.8, 1.6); weaponScene.add(wd3);
   const wd2 = new THREE.DirectionalLight(0x9fc0ff, 0.9); wd2.position.set(2, -0.5, -1.5); weaponScene.add(wd2);
   weaponCam.add(weaponRig);
-  const src = assets.gltf.mpx;
-  const gun = src.scene.clone(true);
-  gun.traverse(n => { if (n.isMesh) { n.castShadow = false; n.receiveShadow = false; n.renderOrder = 10; n.material = n.material.clone(); n.material.depthTest = true; } });
-  // normalise: barrel along -Z, ~0.62 m long
-  const b = new THREE.Box3().setFromObject(gun);
-  const s = b.getSize(new THREE.Vector3());
-  const k = 0.47 / Math.max(s.x, s.y, s.z);
-  gun.scale.setScalar(k);
-  const b2 = new THREE.Box3().setFromObject(gun);
-  gun.position.sub(b2.getCenter(new THREE.Vector3()));
-  const holder = new THREE.Group();
-  holder.add(gun);
-  holder.position.set(0.175, -0.215, -0.54);
-  holder.rotation.set(0.025, Math.PI - 0.085, 0.02);   // barrel toward -Z
-  weaponRig.add(holder);
-  weaponRig.userData.holder = holder;
-  weaponRig.userData.base = holder.position.clone();
-  weaponRig.userData.baseRot = holder.rotation.clone();
+
+  // one holder per weapon; only the equipped one is visible
+  const holders = [];
+  WEAPONS.forEach((w, i) => {
+    const src = assets.gltf[w.glb];
+    if (!src) { holders.push(null); return; }
+    const gun = src.scene.clone(true);
+    gun.traverse(n => { if (n.isMesh) { n.castShadow = false; n.receiveShadow = false; n.renderOrder = 10; n.material = n.material.clone(); n.material.depthTest = true; } });
+    // normalise: centre the model and scale its longest axis to the weapon's length
+    const b = new THREE.Box3().setFromObject(gun);
+    const sz = b.getSize(new THREE.Vector3());
+    const k = (w.len * (w.vs || 1)) / Math.max(sz.x, sz.y, sz.z);
+    gun.scale.setScalar(k);
+    const c = new THREE.Box3().setFromObject(gun).getCenter(new THREE.Vector3());
+    gun.position.sub(c);
+    const holder = new THREE.Group();
+    holder.add(gun);
+    holder.position.set(w.pos[0], w.pos[1], w.pos[2]);
+    const r = w.rot || [0, 0, 0];
+    holder.rotation.set(0.025 + r[0], Math.PI - 0.085 + r[1], 0.02 + r[2]);   // barrel toward -Z
+    holder.visible = i === 0;
+    weaponRig.add(holder);
+    holders.push(holder);
+  });
+  weaponRig.userData.holders = holders;
 
   // muzzle flash sprite from the Kenney particle pack
   const flashTex = new THREE.TextureLoader().load('./assets/ui/particles/flare_01.png');
   const mat = new THREE.SpriteMaterial({ map: flashTex, color: 0xffd9a0, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0 });
   muzzle = new THREE.Sprite(mat);
   muzzle.scale.setScalar(0.14);
-  muzzle.position.set(0.175, -0.19, -0.78);
   weaponRig.add(muzzle);
   const flashLight = new THREE.PointLight(0xffc070, 0, 9, 2);
-  flashLight.position.copy(muzzle.position);
   weaponRig.add(flashLight);
   weaponRig.userData.flashLight = flashLight;
+
+  applyWeaponBase(state.weapon || 0);
+  $('wname').textContent = W().name;
+}
+
+/** point the rig at weapon i: rest pose, muzzle position, flash light */
+function applyWeaponBase(i) {
+  const w = WEAPONS[i], h = weaponRig.userData.holders[i];
+  if (!h) return;
+  weaponRig.userData.holder = h;
+  weaponRig.userData.base = new THREE.Vector3(w.pos[0], w.pos[1], w.pos[2]);
+  const r = w.rot || [0, 0, 0];
+  weaponRig.userData.baseRot = new THREE.Euler(0.025 + r[0], Math.PI - 0.085 + r[1], 0.02 + r[2]);
+  if (muzzle) muzzle.position.set(w.pos[0] + 0.004, w.pos[1] + 0.035, w.pos[2] - w.len * 0.62);
+  const fl = weaponRig.userData.flashLight;
+  if (fl && muzzle) fl.position.copy(muzzle.position);
+}
+
+function switchWeapon(i) {
+  if (i === state.weapon || state.reloading || !state.alive || !WEAPONS[i]) return;
+  if (!state.mags) state.mags = WEAPONS.map(w => ({ mag: w.mag, res: w.reserve }));
+  state.mags[state.weapon] = { mag: state.ammo, res: state.reserve };
+  state.weapon = i;
+  state.ammo = state.mags[i].mag; state.reserve = state.mags[i].res;
+  weaponRig.userData.holders.forEach((h, k) => { if (h) h.visible = k === i; });
+  applyWeaponBase(i);
+  state.raise = 1;                       // the new gun comes up into view
+  $('wname').textContent = WEAPONS[i].name;
+  if (sfx && sfx.play) sfx.play('reload', { gain: 0.35, rate: 1.4 });
+  updateHud();
 }
 
 function makeTracer() {
@@ -266,12 +323,31 @@ function resetPlayer() {
 
 function resetMatch() {
   resetPlayer();
-  state.hp = 100; state.alive = true; state.ammo = CFG.magSize; state.reserve = CFG.reserve;
-  state.reloading = false; state.timeLeft = CFG.matchTime;
+  state.hp = 100; state.alive = true; state.reloading = false;
+  state.stance = 'stand';
+  state.mags = WEAPONS.map(w => ({ mag: w.mag, res: w.reserve }));
+  state.weapon = 0;
+  state.ammo = WEAPONS[0].mag; state.reserve = WEAPONS[0].reserve;
+  if (weaponRig && weaponRig.userData.holders) {
+    weaponRig.userData.holders.forEach((h, k) => { h.visible = k === 0; });
+    applyWeaponBase(0);
+  }
+  updateStanceUI(); state.timeLeft = CFG.matchTime;
   state.score.you = 0; state.score.them = 0; state.kills = 0; state.deaths = 0;
   state.streak = 0; state.bestStreak = 0;
   bots && bots.reset();
   updateHud();
+}
+
+// ------------------------------------------------------------------ stance
+function setStance(s) {
+  state.stance = (state.stance === s) ? 'stand' : s;
+  updateStanceUI();
+}
+function updateStanceUI() {
+  const c = $('btnCrouch'), p = $('btnProne');
+  if (c) c.classList.toggle('on', state.stance === 'crouch');
+  if (p) p.classList.toggle('on', state.stance === 'prone');
 }
 
 // ------------------------------------------------------------------ touch input
@@ -364,8 +440,20 @@ function wireTouch() {
     addEventListener('pointerup', up, true);
     addEventListener('pointercancel', up, true);
   };
+  const tap = (el, fn) => {
+    if (!el) return;
+    el.addEventListener('pointerdown', e => {
+      e.preventDefault(); e.stopPropagation();
+      el.classList.add('hit');
+      setTimeout(() => el.classList.remove('hit'), 130);
+      fn();
+    }, { passive: false });
+  };
   hold($('btnFire'), () => { mouseDown = true; }, () => { mouseDown = false; });
   hold($('btnReload'), () => reload(), () => {});
+  tap($('btnCrouch'), () => setStance('crouch'));
+  tap($('btnProne'), () => setStance('prone'));
+  tap($('btnWeapon'), () => switchWeapon((state.weapon + 1) % WEAPONS.length));
 }
 
 // ------------------------------------------------------------------ input
@@ -377,7 +465,10 @@ function wireUI() {
   addEventListener('keydown', e => {
     keys[e.code] = true;
     if (e.code === 'KeyR') reload();
-    if (e.code === 'Digit1' || e.code === 'Digit2') { /* single primary weapon in v1 */ }
+    if (e.code === 'KeyC') setStance('crouch');
+    if (e.code === 'KeyZ') setStance('prone');
+    if (e.code === 'KeyQ') switchWeapon((state.weapon + 1) % WEAPONS.length);
+    if (/^Digit[1-4]$/.test(e.code)) switchWeapon(Number(e.code.slice(5)) - 1);
     if (e.code === 'Escape' && state.phase === 'play') pause();
   });
   addEventListener('keyup', e => { keys[e.code] = false; });
@@ -428,32 +519,36 @@ function startMatch(mode, noLock) {
 
 // ------------------------------------------------------------------ shooting
 function reload() {
-  if (state.reloading || state.ammo === CFG.magSize || state.reserve === 0) return;
+  const w = W();
+  if (state.reloading || state.ammo >= w.mag || state.reserve === 0) return;
   state.reloading = true;
   $('reloadHint').classList.remove('hidden');
   if (sfx) sfx.reload();
+  const wi = state.weapon;
   setTimeout(() => {
-    const need = CFG.magSize - state.ammo;
+    if (state.weapon !== wi) { state.reloading = false; $('reloadHint').classList.add('hidden'); return; }
+    const need = w.mag - state.ammo;
     const take = Math.min(need, state.reserve);
     state.ammo += take; state.reserve -= take;
     state.reloading = false;
     $('reloadHint').classList.add('hidden');
     updateHud();
-  }, CFG.reloadTime * 1000);
+  }, w.reload * 1000);
 }
 
 function shoot(now) {
   state.shotsEntered = (state.shotsEntered || 0) + 1;
   if (state.reloading || !state.alive) return;
-  if (now - lastShot < 60000 / CFG.rpm) return;
+  const w = W();
+  if (now - lastShot < 60000 / w.rpm) return;
   if (state.ammo <= 0) { reload(); return; }
   lastShot = now;
   state.ammo--;
   updateHud();
-  recoilKick = 1;
-  shake = Math.min(shake + 0.65, 1.6);
-  recoil = Math.min(recoil + 0.9, 5.5);
-  spread = Math.min(spread + 0.0042, 0.03);
+  recoilKick = w.kick;
+  shake = Math.min(shake + 0.65 * w.kick, 1.6 * w.kick);
+  recoil = Math.min(recoil + w.recoil, 6.5);
+  spread = Math.min(spread + w.spread, 0.03);
   muzzle.material.opacity = 1;
   muzzle.material.rotation = Math.random() * 6.28;
   muzzle.scale.setScalar(0.11 + Math.random() * 0.05);
@@ -488,9 +583,9 @@ function shoot(now) {
     fireTracer(origin.clone().add(dir.clone().multiplyScalar(0.6)), hitRemote.point);
     hitmarker(false);
     if (sfx) sfx.hit(false);
-    if (net) net.sendEvent(`HIT|${hitRemote.r.name}|${CFG.damage}`);
+    if (net) net.sendEvent(`HIT|${hitRemote.r.name}|${w.dmg}`);
     if (hitRemote.r.hp === undefined) hitRemote.r.hp = 100;
-    hitRemote.r.hp -= CFG.damage;
+    hitRemote.r.hp -= w.dmg;
     if (hitRemote.r.hp <= 0) {
       hitRemote.r.hp = 100;
       state.score.you++; state.kills++; feed(`<b>أنت</b> <i>✕</i> ${hitRemote.r.name}`);
@@ -500,7 +595,7 @@ function shoot(now) {
     return;
   }
   if (hitBot && hitBot.dist < wallDist) {
-    const dmg = CFG.damage * (hitBot.head ? CFG.headMul : 1);
+    const dmg = w.dmg * (hitBot.head ? CFG.headMul : 1);
     const killed = bots.damage(hitBot.bot, dmg, origin);
     hitmarker(hitBot.head);
     impact(hitBot.point, dir.clone().negate(), 'blood');
@@ -563,7 +658,8 @@ function die() {
     if (state.phase !== 'play') return;
     resetPlayer();
     state.hp = 100; state.alive = true;
-    state.ammo = CFG.magSize; state.reserve = CFG.reserve;
+    state.ammo = W().mag; state.reserve = W().reserve;
+    if (state.mags) state.mags[state.weapon] = { mag: state.ammo, res: state.reserve };
     updateHud();
   }, 1800);
 }
@@ -598,6 +694,7 @@ function updateHud() {
   bar.classList.toggle('low', state.hp <= 35);
   $('ammoMag').textContent = state.ammo;
   $('ammoRes').textContent = state.reserve;
+  $('wname').textContent = W().name;
   $('scoreYou').textContent = state.score.you;
   $('scoreThem').textContent = state.score.them;
   const m = Math.floor(state.timeLeft / 60), s = Math.floor(state.timeLeft % 60);
@@ -607,9 +704,10 @@ function updateHud() {
 // ------------------------------------------------------------------ loop
 function movePlayer(dt) {
   const p = player;
-  p.crouch = !!keys.KeyC;
-  p.sprinting = (keys.ShiftLeft || keys.ShiftRight) && !p.crouch;
-  const speed = p.crouch ? CFG.crouchSpeed : (p.sprinting ? CFG.sprint : CFG.walk);
+  const st = STANCE[state.stance] || STANCE.stand;
+  p.crouch = state.stance !== 'stand';
+  p.sprinting = (keys.ShiftLeft || keys.ShiftRight) && state.stance === 'stand';
+  const speed = p.sprinting ? st.sprint : st.speed;
   const fwd = new THREE.Vector3(-Math.sin(p.yaw), 0, -Math.cos(p.yaw));
   const right = new THREE.Vector3(Math.cos(p.yaw), 0, -Math.sin(p.yaw));
   const wish = new THREE.Vector3();
@@ -630,7 +728,7 @@ function movePlayer(dt) {
   // ground stick + gravity
   p.vel.x = wish.x; p.vel.z = wish.z;
   p.vel.y -= CFG.gravity * dt;
-  if (p.onGround && (keys.Space)) { p.vel.y = CFG.jump; p.onGround = false; }
+  if (p.onGround && keys.Space && state.stance === 'stand') { p.vel.y = CFG.jump; p.onGround = false; }
 
   const chest = p.pos.clone().setY(p.pos.y + 0.95);
   const tryMove = (axis, amount) => {
@@ -660,10 +758,11 @@ function movePlayer(dt) {
   else p.onGround = false;
 
   // head room when crouching
-  p.eye += ((p.crouch ? CFG.eyeCrouch : CFG.eye) - p.eye) * Math.min(1, dt * 12);
+  p.eye += (st.eye - p.eye) * Math.min(1, dt * 11);
 
   // ---- movement feel: bob driven by real speed, landing dip, fire shake, sprint fov
   const speedNow = Math.hypot(p.vel.x, p.vel.z);
+  p.sprintAmt = clamp((speedNow - CFG.walk) / (CFG.sprint - CFG.walk), 0, 1);
   const moving = speedNow > 0.6 && p.onGround;
   const target = moving ? clamp(speedNow / CFG.walk, 0, 1.35) : 0;
   p.moveAmt += (target - p.moveAmt) * Math.min(1, dt * 9);
@@ -706,19 +805,23 @@ function updateWeapon(dt) {
   ud.swayX = (ud.swayX || 0) + (clamp(dYaw * 3.4, -0.06, 0.06) - (ud.swayX || 0)) * Math.min(1, dt * 10);
   ud.swayY = (ud.swayY || 0) + (clamp(dPitch * 2.8, -0.045, 0.045) - (ud.swayY || 0)) * Math.min(1, dt * 10);
   // carried bob, in counter-phase to the head
-  const m = p.moveAmt || 0;
-  const wbx = Math.cos(p.step + 1.1) * 0.014 * m;
-  const wby = Math.sin((p.step + 1.1) * 2) * 0.011 * m;
+  const m = p.moveAmt || 0, sp = p.sprintAmt || 0;
+  // walk = small carried bob; sprint = big left/right swing, the way CoD swings the gun
+  const wbx = Math.cos(p.step + 1.1) * (0.011 + 0.026 * sp) * m;
+  const wby = Math.sin((p.step + 1.1) * 2) * (0.009 + 0.018 * sp) * m;
+  const swing = Math.sin(p.step * 0.5) * 0.050 * sp;
   const sway = Math.sin(performance.now() * 0.0016) * 0.004;
+  state.raise = Math.max(0, (state.raise || 0) - dt * 3.5);
+  const raise = state.raise;
   h.position.set(
-    base.x + sway + ud.swayX + wbx + recoil * 0.0022,
-    base.y + Math.cos(performance.now() * 0.0013) * 0.003 + ud.swayY + wby + recoilKick * 0.012,
+    base.x + sway + ud.swayX + wbx + swing + recoil * 0.0022,
+    base.y + Math.cos(performance.now() * 0.0013) * 0.003 + ud.swayY + wby - raise * 0.30 + recoilKick * 0.012,
     base.z + recoilKick * 0.055
   );
   h.rotation.set(
-    br.x - recoilKick * 0.16,
-    br.y + ud.swayY * 2.4,
-    br.z + wbx * 1.6 + ud.swayX * 1.2
+    br.x - recoilKick * 0.16 + raise * 0.55,
+    br.y + ud.swayY * 2.4 + swing * 1.3,
+    br.z + wbx * 1.6 + ud.swayX * 1.2 + swing * 2.4
   );
   weaponRig.userData.flashLight.intensity *= 0.72;
   if (!window.__holdFlash) muzzle.material.opacity *= 0.55;

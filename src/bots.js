@@ -4,6 +4,12 @@ import { clone as skelClone } from 'three/addons/utils/SkeletonUtils.js';
 import { SPAWNS } from './world.js';
 
 const NAMES = ['أحمد', 'كريم', 'سمير', 'طارق', 'يوسف', 'حسن', 'باسم', 'رامي'];
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+// the rifle a bot carries in its right hand (tunable from the URL while building)
+const _P = new URLSearchParams(location.search);
+const GUN_ROT = (_P.get('gunrot') || '0,0,0').split(',').map(Number);
+const GUN_POS = (_P.get('gunpos') || '0,0,0').split(',').map(Number);
+const GUN_LEN = Number(_P.get('gunlen') || 0.62);
 const rayDown = new THREE.Vector3(0, -1, 0);
 
 function sphereHit(origin, dir, center, radius) {
@@ -14,6 +20,11 @@ function sphereHit(origin, dir, center, radius) {
   if (d2 > radius * radius) return null;
   const th = Math.sqrt(radius * radius - d2);
   return t - th;
+}
+
+/** three sanitises glTF node names ('Wrist.R' -> 'WristR'), so try both spellings */
+function bone(root, name) {
+  return root.getObjectByName(name) || root.getObjectByName(name.replace(/\./g, '')) || root.getObjectByName(name.replace(/\./g, '_')) || null;
 }
 
 export class Bots {
@@ -37,6 +48,8 @@ export class Bots {
     this.A = {
       idle: this.pick(/idle_gun/i, this.pick(/idle/i, null)),
       run: this.pick(/^.*\|run$/i, this.pick(/walk/i, this.pick(/run/i, null))),
+      walk: this.pick(/\|walk$/i, null),
+      runShoot: this.pick(/run_shoot/i, null),
       shoot: this.pick(/gun_shoot/i, this.pick(/shoot/i, null)),
       death: this.pick(/death/i, null),
       hit: this.pick(/hitrecieve_2|hitrecieve/i, null),
@@ -59,6 +72,22 @@ export class Bots {
           }
         }
       });
+      // rifle carried at the chest, in the bot's own space: the arm poses in the gun clips
+      // already hold the hands out front, so the gun sits where the hands are
+      const gunSrc = this.assets.gltf.mpx;
+      if (gunSrc) {
+        const gun = gunSrc.scene.clone(true);
+        gun.traverse(o => { if (o.isMesh) { o.castShadow = false; o.frustumCulled = false; o.material = o.material.clone(); } });
+        const gb = new THREE.Box3().setFromObject(gun), gs = gb.getSize(new THREE.Vector3());
+        gun.scale.setScalar(GUN_LEN / Math.max(gs.x, gs.y, gs.z));
+        gun.position.sub(new THREE.Box3().setFromObject(gun).getCenter(new THREE.Vector3()));
+        const gh = new THREE.Group();
+        gh.name = 'botgun';
+        gh.position.set(GUN_POS[0] || -0.15, GUN_POS[1] || 1.30, GUN_POS[2] || 0.26);
+        gh.rotation.set(GUN_ROT[0], GUN_ROT[1], GUN_ROT[2]);
+        gh.add(gun);
+        mesh.add(gh);
+      }
       this.scene.add(mesh);
       const mixer = new THREE.AnimationMixer(mesh);
       const acts = {};
@@ -66,11 +95,16 @@ export class Bots {
         const clip = this.clips.find(c => c.name === name);
         if (clip) { acts[k] = mixer.clipAction(clip); acts[k].setLoop(k === 'death' ? THREE.LoopOnce : THREE.LoopRepeat); }
       }
+      const hips = bone(mesh, 'Hips');
       const bot = {
         mesh, mixer, acts, name: NAMES[i % NAMES.length], hp: 100, alive: true,
         pos: new THREE.Vector3(), state: 'idle', fireT: 1 + Math.random(), respawnT: 0,
         strafe: Math.random() < 0.5 ? 1 : -1, strafeT: 0, speed: 3.1 + Math.random() * 0.9,
-        cur: null, deathT: 0,
+        cur: null, deathT: 0, crouch: false, crouchT: 1 + Math.random() * 3, crouchAmt: 0,
+        hips, hipsY: hips ? hips.position.y : 0,
+        ulL: bone(mesh, 'UpperLeg.L'), ulR: bone(mesh, 'UpperLeg.R'),
+        llL: bone(mesh, 'LowerLeg.L'), llR: bone(mesh, 'LowerLeg.R'),
+        baseRot: { ulL: 0, ulR: 0, llL: 0, llR: 0 },
       };
       this.list.push(bot);
     }
@@ -105,8 +139,9 @@ export class Bots {
     for (const b of this.list) {
       if (!b.alive) continue;
       const base = b.mesh.position;
-      const chest = new THREE.Vector3(base.x, base.y + 1.1, base.z);
-      const head = new THREE.Vector3(base.x, base.y + 1.62, base.z);
+      const duck = 0.42 * (b.crouchAmt || 0);
+      const chest = new THREE.Vector3(base.x, base.y + 1.1 - duck, base.z);
+      const head = new THREE.Vector3(base.x, base.y + 1.62 - duck, base.z);
       const hc = sphereHit(origin, dir, chest, 0.42);
       const hh = sphereHit(origin, dir, head, 0.24);
       for (const [t, isHead] of [[hc, false], [hh, true]]) {
@@ -137,6 +172,16 @@ export class Bots {
     return false;
   }
 
+  /** crouch: shorten the legs and drop the body, so the bot really changes height */
+  poseCrouch(b, dt) {
+    const want = b.crouch ? 1 : 0;
+    b.crouchAmt += (want - b.crouchAmt) * Math.min(1, dt * 7);
+    const a = b.crouchAmt;
+    b.crouchDrop = 0.42 * a;
+    const k = 1 - 0.28 * a;
+    for (const bn of [b.ulL, b.ulR, b.llL, b.llR]) if (bn) bn.scale.y = k;
+  }
+
   hasLos(a, b) {
     const dir = new THREE.Vector3().subVectors(b, a);
     const d = dir.length();
@@ -151,6 +196,7 @@ export class Bots {
   update(dt, playerPos, active) {
     for (const b of this.list) {
       b.mixer.update(dt);
+      this.poseCrouch(b, dt);
       if (!b.alive) {
         b.deathT += dt;
         if (b.deathT > 3.4) {
@@ -181,7 +227,7 @@ export class Bots {
       if (!los || dist > 22) {
         move.copy(flat);
         b.state = 'run';
-        this.play(b, 'run');
+        b.crouch = false;
         // wall check
         this.rayc.set(b.pos.clone().setY(1.0), flat);
         this.rayc.far = 1.3;
@@ -190,21 +236,36 @@ export class Bots {
         }
       } else {
         b.state = 'engage';
-        this.play(b, 'idle');
         b.strafeT -= dt;
         if (b.strafeT <= 0) { b.strafeT = 1.2 + Math.random() * 1.6; b.strafe *= -1; }
+        // duck behind cover between bursts instead of standing in the open
+        b.crouchT -= dt;
+        if (b.crouchT <= 0) { b.crouchT = 2.0 + Math.random() * 3.5; b.crouch = Math.random() < 0.55; }
         const side = new THREE.Vector3(-flat.z, 0, flat.x).multiplyScalar(b.strafe);
-        move.copy(side).multiplyScalar(0.8);
+        move.copy(side).multiplyScalar(b.crouch ? 0.25 : 0.8);
         if (dist < 8) move.addScaledVector(flat, -0.7);
         if (dist > 26) move.addScaledVector(flat, 0.8);
       }
-      const next = b.pos.clone().addScaledVector(move, b.speed * dt);
+      // walk / run cycle matched to the ground speed, so the legs stop gliding
+      const spd = b.speed * (b.crouch ? 0.45 : 1);
+      const moving = move.lengthSq() > 0.01;
+      const shooting = b.fireT < 0.30;
+      let anim = 'idle';
+      if (moving) anim = (b.acts.runShoot && spd > 2.2) ? 'runShoot' : (spd > 2.2 ? 'run' : 'walk');
+      if (b.crouch && moving) anim = 'walk';
+      this.play(b, anim);
+      const act = b.acts[anim];
+      if (act && (anim === 'run' || anim === 'walk' || anim === 'runShoot')) {
+        act.timeScale = clamp(spd / (anim === 'walk' ? 2.0 : 4.2), 0.55, 1.9);
+      }
+      const next = b.pos.clone().addScaledVector(move, spd * dt);
       this.rayc.set(b.pos.clone().setY(1.0), move.clone().normalize());
-      this.rayc.far = b.speed * dt + 0.45;
+      this.rayc.far = spd * dt + 0.45;
       if (!this.rayc.intersectObjects(this.colliders, false).length) b.pos.copy(next);
       b.pos.x = Math.max(-30, Math.min(30, b.pos.x));
       b.pos.z = Math.max(-30, Math.min(30, b.pos.z));
       b.mesh.position.copy(b.pos);
+      b.mesh.position.y -= (b.crouchDrop || 0);
 
       // shooting
       if (los && dist < 46) {
