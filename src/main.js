@@ -37,13 +37,26 @@ let pointerLocked = false;
 let net = null;
 const remotes = new Map();   // peerId -> {group, mixer, pos, ry, hp, name}
 
+const isTouch = matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+
+// The game is landscape-only. If the viewport is portrait (phone held upright) we present
+// landscape ourselves: the OS orientation lock is tried first, and when the browser refuses,
+// #app is rotated so the player never sees an upright, half-drawn scene and is never told
+// to rotate the device.
+function viewport() {
+  const rot = innerHeight > innerWidth * 1.02;
+  return { rot, w: rot ? innerHeight : innerWidth, h: rot ? innerWidth : innerHeight };
+}   // peerId -> {group, mixer, pos, ry, hp, name}
+
 // ------------------------------------------------------------------ boot
 async function boot() {
   const Q = new URLSearchParams(location.search);
   const mobile = matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
   renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Q.has('capture') || mobile ? 1 : Math.min(devicePixelRatio || 1, 1.5));
-  renderer.setSize(innerWidth, innerHeight);
+  const vp0 = viewport();
+  document.documentElement.classList.toggle('rot', vp0.rot);
+  renderer.setSize(vp0.w, vp0.h);
   renderer.shadowMap.enabled = !Q.has('capture') && !mobile;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -51,7 +64,7 @@ async function boot() {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   scene = new THREE.Scene();
-  camera = new THREE.PerspectiveCamera(74, innerWidth / innerHeight, 0.04, 400);
+  camera = new THREE.PerspectiveCamera(74, vp0.w / vp0.h, 0.04, 400);
   camera.rotation.order = 'YXZ';
   scene.add(camera);
 
@@ -82,10 +95,10 @@ async function boot() {
   refreshRooms();
   console.log('boot: rooms called');
   clock = new THREE.Clock();
-  addEventListener('resize', onResize);
-  addEventListener('orientationchange', () => setTimeout(onResize, 120));
-  checkOrientation();
-  try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {}); } catch (e) {}
+  addEventListener('resize', layout);
+  addEventListener('orientationchange', () => setTimeout(layout, 120));
+  try { if (screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener('change', () => setTimeout(layout, 150)); } catch (e) {}
+  layout();
   requestAnimationFrame(loop);
 
   // --- headless / screenshot hooks (no effect for normal play)
@@ -103,6 +116,7 @@ async function boot() {
     get net() { return net; },
     remotes: () => remotes.size,
     info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, frames: state.frames }),
+    view: () => ({ w: renderer.domElement.clientWidth, h: renderer.domElement.clientHeight, rot: document.documentElement.classList.contains('rot'), iw: innerWidth, ih: innerHeight }),
     dbg: () => ({ mouseDown, phase: state.phase, reloading: state.reloading, ammo: state.ammo, alive: state.alive, lastShot }) };
   const q = new URLSearchParams(location.search);
   if (q.has('auto')) {
@@ -114,25 +128,41 @@ async function boot() {
   }
 }
 
-function checkOrientation() {
-  const portrait = innerHeight > innerWidth * 1.05;
-  const el = $('rotate');
-  if (el) el.classList.toggle('hidden', !portrait);
+function layout() {
+  const vp = viewport();
+  document.documentElement.classList.toggle('rot', vp.rot);
+  if (renderer) renderer.setSize(vp.w, vp.h);
+  if (camera) { camera.aspect = vp.w / vp.h; camera.updateProjectionMatrix(); }
+  if (weaponCam) { weaponCam.aspect = vp.w / vp.h; weaponCam.updateProjectionMatrix(); }
 }
 
-function onResize() {
-  camera.aspect = innerWidth / innerHeight;
-  camera.updateProjectionMatrix();
-  if (weaponCam) { weaponCam.aspect = innerWidth / innerHeight; weaponCam.updateProjectionMatrix(); }
-  checkOrientation();
-  renderer.setSize(innerWidth, innerHeight);
+// Take the orientation over on a phone: fullscreen, then lock landscape. Every step is
+// best-effort and silent; when the browser refuses, the CSS rotation in layout() already
+// presents the game landscape, so the player is never asked to turn the device.
+function enterImmersive() {
+  if (!isTouch) return;
+  const lockLandscape = () => {
+    try {
+      const o = screen.orientation;
+      if (o && o.lock) { const p = o.lock('landscape'); if (p && p.catch) p.catch(() => {}); }
+    } catch (e) {}
+  };
+  try {
+    const el = document.documentElement;
+    if (!document.fullscreenElement && el.requestFullscreen) {
+      const p = el.requestFullscreen({ navigationUI: 'hide' });
+      if (p && p.then) p.then(lockLandscape).catch(lockLandscape); else lockLandscape();
+    } else lockLandscape();
+  } catch (e) { lockLandscape(); }
+  setTimeout(layout, 260);
 }
 
 // ------------------------------------------------------------------ weapon
 function buildWeapon() {
   weaponRig = new THREE.Group();
   weaponScene = new THREE.Scene();
-  weaponCam = new THREE.PerspectiveCamera(52, innerWidth / innerHeight, 0.01, 8);
+  const vpw = viewport();
+  weaponCam = new THREE.PerspectiveCamera(52, vpw.w / vpw.h, 0.01, 8);
   weaponScene.add(weaponCam);
   weaponScene.add(new THREE.HemisphereLight(0xdcebff, 0x5a4632, 3.4));
   weaponScene.add(new THREE.AmbientLight(0xffffff, 0.3));
@@ -248,7 +278,7 @@ function wireUI() {
   const canvas = $('c');
   canvas.addEventListener('mousedown', e => {
     if (state.phase !== 'play') return;
-    if (!pointerLocked) { canvas.requestPointerLock && canvas.requestPointerLock(); return; }
+    if (!pointerLocked && !isTouch) { canvas.requestPointerLock && canvas.requestPointerLock(); return; }
     if (e.button === 0) mouseDown = true;
   });
   addEventListener('mouseup', e => { if (e.button === 0) mouseDown = false; });
@@ -270,7 +300,7 @@ function pause() {
   $('menu').classList.remove('hidden');
   $('hud').classList.add('hidden');
   $('btnSolo').textContent = 'كمّل اللعب';
-  $('btnSolo').onclick = () => { $('menu').classList.add('hidden'); $('hud').classList.remove('hidden'); state.phase = 'play'; state.paused = false; $('c').requestPointerLock && $('c').requestPointerLock(); };
+  $('btnSolo').onclick = () => { $('menu').classList.add('hidden'); $('hud').classList.remove('hidden'); state.phase = 'play'; state.paused = false; enterImmersive(); if (!isTouch) $('c').requestPointerLock && $('c').requestPointerLock(); };
 }
 
 function setPos(x, y, z, yaw, pitch) {
@@ -285,7 +315,8 @@ function startMatch(mode, noLock) {
   state.paused = false;
   if (mode !== 'resume') resetMatch();
   if (mode === 'host') { /* net hook */ }
-  if (!noLock) $('c').requestPointerLock && $('c').requestPointerLock();
+  enterImmersive();
+  if (!noLock && !isTouch) $('c').requestPointerLock && $('c').requestPointerLock();
   if (sfx) sfx.resume();
 }
 
@@ -616,7 +647,8 @@ async function refreshRooms() {
   const box = $('rooms');
   box.innerHTML = '<div class="roomEmpty">بنشوف الغرف…</div>';
   try {
-    const n = net || (net = new Net());
+    if (!net) { net = new Net(); hookNet(); }
+    const n = net;
     const rooms = await n.list();
     if (!rooms.length) { box.innerHTML = '<div class="roomEmpty">مفيش غرف مفتوحة دلوقتي — افتح واحدة</div>'; return; }
     box.innerHTML = '';
@@ -633,6 +665,8 @@ async function refreshRooms() {
 }
 
 function hookNet() {
+  if (net.__hooked) return;
+  net.__hooked = true;
   net.on('welcome', m => {
     $('netStat').textContent = `متصل بالغرفة ${m.room.code} — ${m.players.length} لاعب`;
   });
@@ -659,6 +693,7 @@ function hookNet() {
 
 async function hostRoom() {
   if (!net) { net = new Net(); hookNet(); }
+  else if (!net.__hooked) hookNet();
   const name = 'غرفة ' + (Math.floor(Math.random() * 90) + 10);
   try {
     await net.create(name);
@@ -669,6 +704,7 @@ async function hostRoom() {
 
 async function joinRoom(code) {
   if (!net) { net = new Net(); hookNet(); }
+  else if (!net.__hooked) hookNet();
   try {
     await net.join(code);
     startMatch('solo');

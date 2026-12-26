@@ -162,6 +162,7 @@ export function buildWorld(scene, assets, renderer) {
   sun.shadow.camera.near = 1; sun.shadow.camera.far = 140;
   sun.shadow.bias = -0.0009;
   sun.shadow.normalBias = 0.03;
+  sun.shadow.camera.updateProjectionMatrix();
   scene.add(sun);
   const hemi = new THREE.HemisphereLight(0x9db4d4, 0x3a2c1e, 0.95);
   scene.add(hemi);

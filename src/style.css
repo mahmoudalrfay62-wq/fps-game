@@ -10,7 +10,12 @@
 *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;overflow:hidden;background:#05070a;color:var(--ink);
   font-family:'Cairo','Rajdhani',system-ui,-apple-system,sans-serif; user-select:none}
-canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block}
+canvas#c{position:absolute;inset:0;width:100%;height:100%;display:block}
+/* the app box: fills the screen, and on a portrait-held phone it presents landscape by itself */
+#app{position:fixed;inset:0;overflow:hidden;background:#05070a;touch-action:none}
+html.rot #app{inset:auto;top:50%;left:50%;width:100vh;height:100vw;
+  width:100dvh;height:100dvw;transform:translate(-50%,-50%) rotate(90deg)}
+html.rot,html.rot body{background:#000}
 .hidden{display:none !important}
 .num{font-family:'Rajdhani',sans-serif;font-weight:700;font-variant-numeric:tabular-nums}
 
@@ -116,12 +121,3 @@ button{font-family:'Cairo';cursor:pointer;border:none;border-radius:3px;font-wei
 .loadBarWrap{height:3px;background:rgba(255,255,255,.12);overflow:hidden}
 #loadBar{display:block;height:100%;width:0%;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width .2s}
 #loadTxt{margin-top:10px;font-size:12px;color:var(--dim);font-family:'Rajdhani';letter-spacing:1px}
-
-/* ---------------- rotate to landscape ---------------- */
-#rotate{position:fixed;inset:0;z-index:70;display:flex;flex-direction:column;align-items:center;
-  justify-content:center;gap:14px;background:radial-gradient(ellipse at 50% 40%,#141a22,#05070a 70%);
-  color:var(--ink);text-align:center;padding:24px}
-#rotate img{width:64px;height:64px;opacity:.9;animation:rot 2.4s ease-in-out infinite}
-#rotate .rt{font-family:'Cairo';font-weight:700;font-size:24px}
-#rotate .rs{font-size:13px;color:var(--dim)}
-@keyframes rot{0%,45%{transform:rotate(0)}55%,100%{transform:rotate(90deg)}}
