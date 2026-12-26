@@ -321,12 +321,13 @@ async function lanWaitOpen() {
   try {
     lanStat('بفتح الاتصال…');
     await lan.open();
-    lanBind();
+    try { lanBind(); } catch (err) { console.warn('lanBind: ' + (err && err.message)); }
     lanStat('متصل — الغرفة جاهزة');
     $('lanBox').classList.add('hidden');
     startMatch('solo');
     feed('متصلين على نفس الشبكة — يلا نلعب');
   } catch (e) {
+    console.warn('lan open failed: ' + (e && e.message) + ' dc=' + (lan && lan.dc && lan.dc.readyState) + ' st=' + (lan && lan.state));
     lanStat('الاتصال ما فتحش. جرّب تاني واتأكد إن التليفونين على نفس الهوت سبوت.');
   }
 }
@@ -1293,7 +1294,10 @@ function hookNet() {
   if (net.__hooked) return;
   net.__hooked = true;
   net.on('welcome', m => {
-    $('netStat').textContent = `متصل بالغرفة ${m.room.code} — ${m.players.length} لاعب`;
+    // on a hotspot there is no room code — only the online rooms have one
+    const where = m && m.room && m.room.code ? `الغرفة ${m.room.code}` : 'التليفون التاني';
+    const n = (m && m.players && m.players.length) || 1;
+    $('netStat').textContent = `متصل بـ${where} — ${n} لاعب`;
   });
   net.on('players', ps => {
     $('netStat').textContent = `${ps.size} لاعب في الغرفة`;

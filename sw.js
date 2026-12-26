@@ -2,7 +2,7 @@
 // guest loads it from this cache, not from the network.
 // BUILD is rewritten by tools/build.sh on every build, so a new publish always gets a
 // fresh cache and the old one is deleted on activate. Never ship this file with a stale BUILD.
-const BUILD = '20261226-175318';
+const BUILD = '20261226-175520';
 const CACHE = 'dust-fps-' + BUILD;
 const CORE = ['./', './index.html', './src/style.css', './src/main.js', './src/world.js',
   './src/bots.js', './src/sfx.js', './src/net.js', './src/rtc.js', './assets/lib/qr/qrcode.js', './assets/lib/qr/jsQR.js'];
