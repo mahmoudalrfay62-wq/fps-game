@@ -121,3 +121,37 @@ button{font-family:'Cairo';cursor:pointer;border:none;border-radius:3px;font-wei
 .loadBarWrap{height:3px;background:rgba(255,255,255,.12);overflow:hidden}
 #loadBar{display:block;height:100%;width:0%;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width .2s}
 #loadTxt{margin-top:10px;font-size:12px;color:var(--dim);font-family:'Rajdhani';letter-spacing:1px}
+
+/* ---------------- touch controls (touch devices only) ---------------- */
+/* Edge insets that follow the notch: when #app is rotated for a portrait-held phone the
+   game's left edge is the phone's top, its right edge is the phone's bottom. */
+:root{--sal:env(safe-area-inset-left,0px);--sar:env(safe-area-inset-right,0px);
+  --sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);
+  --cl:var(--sal);--cr:var(--sar);--cb:var(--sab)}
+html.rot{--cl:var(--sat);--cr:var(--sab);--cb:var(--sal)}
+#touch{position:absolute;inset:0;pointer-events:none;z-index:24;display:none}
+body.touch #touch{display:block}
+body.touch #bottomLeft{bottom:calc(186px + var(--cb))}
+body.touch #bottomRight{bottom:calc(150px + var(--cb))}
+#stickBase{position:absolute;width:132px;height:132px;border-radius:50%;
+  border:2px solid rgba(255,255,255,.26);background:rgba(255,255,255,.06);
+  pointer-events:none;opacity:.26;transition:opacity .12s linear;
+  left:calc(26px + var(--cl));top:calc(100% - 158px - var(--cb))}
+#stickBase.on{opacity:.92}
+#stickKnob{position:absolute;left:50%;top:50%;width:56px;height:56px;margin:-28px 0 0 -28px;
+  border-radius:50%;background:rgba(255,255,255,.30);border:2px solid rgba(255,255,255,.55);
+  box-shadow:0 2px 10px rgba(0,0,0,.35)}
+.tbtn{position:absolute;pointer-events:auto;touch-action:none;border-radius:50%;
+  display:flex;align-items:center;justify-content:center;padding:0;
+  font-family:'Cairo',sans-serif;font-weight:700;font-size:15px;letter-spacing:.5px;
+  color:#ffe9d8;background:radial-gradient(circle at 50% 42%,rgba(255,122,47,.30),rgba(255,122,47,.12));
+  border:2px solid rgba(255,190,150,.5);box-shadow:0 4px 16px rgba(0,0,0,.35);
+  backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);opacity:.72;
+  transition:opacity .12s linear,transform .06s linear}
+.tbtn.on{opacity:1;background:radial-gradient(circle at 50% 42%,rgba(255,140,60,.58),rgba(255,122,47,.30))}
+.tbtn:active{transform:scale(.96)}
+#btnFire{right:calc(26px + var(--cr));bottom:calc(24px + var(--cb));width:96px;height:96px;font-size:16px}
+#btnReload{right:calc(134px + var(--cr));bottom:calc(34px + var(--cb));width:62px;height:62px;font-size:12px;color:#dfe7ee;
+  background:radial-gradient(circle at 50% 42%,rgba(255,255,255,.16),rgba(255,255,255,.06));
+  border-color:rgba(255,255,255,.34)}
+#btnReload.on{background:radial-gradient(circle at 50% 42%,rgba(255,255,255,.34),rgba(255,255,255,.14))}

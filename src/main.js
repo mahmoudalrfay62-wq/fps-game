@@ -86,6 +86,7 @@ async function boot() {
   resetMatch();
   console.log('boot: match ok');
   wireUI();
+  wireTouch();
   console.log('boot: ui ok');
   state.phase = 'menu';
   $('loader').style.opacity = '0';
@@ -117,6 +118,7 @@ async function boot() {
     remotes: () => remotes.size,
     info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, frames: state.frames }),
     view: () => ({ w: renderer.domElement.clientWidth, h: renderer.domElement.clientHeight, rot: document.documentElement.classList.contains('rot'), iw: innerWidth, ih: innerHeight }),
+    touch: { move: tMove, look: tLook },
     dbg: () => ({ mouseDown, phase: state.phase, reloading: state.reloading, ammo: state.ammo, alive: state.alive, lastShot }) };
   const q = new URLSearchParams(location.search);
   if (q.has('auto')) {
@@ -262,6 +264,100 @@ function resetMatch() {
   updateHud();
 }
 
+// ------------------------------------------------------------------ touch input
+const tMove = { id: null, ox: 0, oy: 0, x: 0, y: 0 };   // left thumb stick (game coords)
+const tLook = { id: null, lx: 0, ly: 0 };               // right thumb look/aim
+
+// Screen point -> game point. With #app rotated 90° in a portrait viewport the mapping is
+// screenX = gameHeight - gameY and screenY = gameX, so a thumb drag keeps turning the view
+// the same way the world looks, whichever way the phone is held.
+function toGame(sx, sy) {
+  const vp = viewport();
+  if (!vp.rot) return { x: sx, y: sy, w: vp.w, h: vp.h };
+  return { x: sy, y: vp.h - sx, w: vp.w, h: vp.h };
+}
+
+function wireTouch() {
+  if (!isTouch) return;
+  document.body.classList.add('touch');
+  const canvas = $('c');
+  const base = $('stickBase'), knob = $('stickKnob');
+  const R = 52;
+  const stickHome = () => {
+    base.classList.remove('on');
+    base.style.left = 'calc(26px + var(--cl))';
+    base.style.top = 'calc(100% - 158px - var(--cb))';
+    knob.style.transform = '';
+  };
+
+  canvas.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse' || state.phase !== 'play') return;
+    const g = toGame(e.clientX, e.clientY);
+    if (g.x < g.w * 0.46) {                       // left thumb zone: movement stick
+      tMove.id = e.pointerId; tMove.ox = g.x; tMove.oy = g.y; tMove.x = 0; tMove.y = 0;
+      base.style.left = (g.x - 66) + 'px'; base.style.top = (g.y - 66) + 'px';
+      base.classList.add('on'); knob.style.transform = '';
+    } else {                                      // right side: look / aim
+      tLook.id = e.pointerId; tLook.lx = e.clientX; tLook.ly = e.clientY;
+    }
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+    e.preventDefault();
+  }, { passive: false });
+
+  canvas.addEventListener('pointermove', e => {
+    if (e.pointerType === 'mouse') return;
+    if (e.pointerId === tMove.id) {
+      const g = toGame(e.clientX, e.clientY);
+      let dx = g.x - tMove.ox, dy = g.y - tMove.oy;
+      const m = Math.hypot(dx, dy);
+      if (m > R) { dx *= R / m; dy *= R / m; }
+      tMove.x = dx / R; tMove.y = dy / R;
+      knob.style.transform = `translate(${dx}px,${dy}px)`;
+    } else if (e.pointerId === tLook.id) {
+      const vp = viewport();
+      const dsx = e.clientX - tLook.lx, dsy = e.clientY - tLook.ly;
+      tLook.lx = e.clientX; tLook.ly = e.clientY;
+      const dgx = vp.rot ? dsy : dsx, dgy = vp.rot ? -dsx : dsy;
+      const s = 0.0032;
+      player.yaw -= dgx * s;
+      player.pitch = clamp(player.pitch - dgy * s, -1.45, 1.45);
+    }
+    e.preventDefault();
+  }, { passive: false });
+
+  const endLook = e => {
+    if (e.pointerId === tMove.id) { tMove.id = null; tMove.x = 0; tMove.y = 0; stickHome(); }
+    if (e.pointerId === tLook.id) tLook.id = null;
+  };
+  canvas.addEventListener('pointerup', endLook);
+  canvas.addEventListener('pointercancel', endLook);
+
+  // A held button tracks its own pointer id, so lifting the other thumb (the look finger)
+  // never releases fire, and a lift the button itself misses still releases it.
+  const hold = (el, on, off) => {
+    let pid = null;
+    el.addEventListener('pointerdown', e => {
+      e.preventDefault(); e.stopPropagation();
+      pid = e.pointerId;
+      el.classList.add('on');
+      try { el.setPointerCapture(e.pointerId); } catch (err) {}
+      on();
+    }, { passive: false });
+    const up = e => {
+      if (pid !== null && e.pointerId !== pid) return;
+      pid = null;
+      el.classList.remove('on');
+      off();
+    };
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+    addEventListener('pointerup', up, true);
+    addEventListener('pointercancel', up, true);
+  };
+  hold($('btnFire'), () => { mouseDown = true; }, () => { mouseDown = false; });
+  hold($('btnReload'), () => reload(), () => {});
+}
+
 // ------------------------------------------------------------------ input
 function wireUI() {
   $('btnSolo').onclick = () => startMatch('solo');
@@ -277,7 +373,7 @@ function wireUI() {
   addEventListener('keyup', e => { keys[e.code] = false; });
   const canvas = $('c');
   canvas.addEventListener('mousedown', e => {
-    if (state.phase !== 'play') return;
+    if (isTouch || state.phase !== 'play') return;
     if (!pointerLocked && !isTouch) { canvas.requestPointerLock && canvas.requestPointerLock(); return; }
     if (e.button === 0) mouseDown = true;
   });
@@ -511,6 +607,14 @@ function movePlayer(dt) {
   if (keys.KeyD || keys.ArrowRight) wish.add(right);
   if (keys.KeyA || keys.ArrowLeft) wish.sub(right);
   if (wish.lengthSq() > 0) wish.normalize().multiplyScalar(speed);
+  else if (tMove.id !== null && (tMove.x || tMove.y)) {
+    const mag = Math.min(1, Math.hypot(tMove.x, tMove.y));
+    if (mag > 0.12) {
+      wish.copy(fwd).multiplyScalar(-tMove.y).addScaledVector(right, tMove.x)
+        .normalize().multiplyScalar(speed * Math.min(1, mag * 1.2));
+      if (mag > 0.85) p.sprinting = true;         // push the stick all the way -> sprint
+    }
+  }
 
   // ground stick + gravity
   p.vel.x = wish.x; p.vel.z = wish.z;
