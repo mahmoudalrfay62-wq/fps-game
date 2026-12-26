@@ -108,7 +108,7 @@ function place(src, { x, y, z, ry = 0, size = null, yAlign = 'bottom', stretch =
   return o;
 }
 
-function ground(size, tex) {
+function ground(size, tex, quality) {
   const g = new THREE.PlaneGeometry(size, size, 1, 1);
   g.rotateZ(0.41);
   const rep = 17.3;
@@ -116,7 +116,8 @@ function ground(size, tex) {
     map: tex.groundD, normalMap: tex.groundN, roughnessMap: tex.groundR,
     roughness: 1, metalness: 0, color: 0xa8a49e,
   });
-  for (const t of [m.map, m.normalMap, m.roughnessMap]) if (t) { t.repeat.set(rep, rep); t.anisotropy = 8; t.needsUpdate = true; }
+  const aniso = quality && quality.low ? 2 : 8;
+  for (const t of [m.map, m.normalMap, m.roughnessMap]) if (t) { t.repeat.set(rep, rep); t.anisotropy = aniso; t.needsUpdate = true; }
   const mesh = new THREE.Mesh(g, m);
   mesh.rotation.x = -Math.PI / 2;
   mesh.receiveShadow = true;
@@ -126,16 +127,19 @@ function ground(size, tex) {
     transparent: true, opacity: 0.3, roughness: 1, metalness: 0, depthWrite: false, color: 0x8d8a85,
   });
   for (const t of [m2.map, m2.normalMap, m2.roughnessMap]) if (t) { t.repeat.set(6.7, 6.7); t.needsUpdate = true; }
-  const overlay = new THREE.Mesh(new THREE.PlaneGeometry(size, size), m2);
-  overlay.rotation.x = -Math.PI / 2;
-  overlay.rotation.z = 1.1;
-  overlay.position.y = 0.012;
-  overlay.receiveShadow = true;
-  mesh.add(overlay);
+  if (!(quality && quality.low)) {          // second ground layer costs a full extra ground pass
+    const overlay = new THREE.Mesh(new THREE.PlaneGeometry(size, size), m2);
+    overlay.rotation.x = -Math.PI / 2;
+    overlay.rotation.z = 1.1;
+    overlay.position.y = 0.012;
+    overlay.receiveShadow = true;
+    mesh.add(overlay);
+  }
   return mesh;
 }
 
-export function buildWorld(scene, assets, renderer) {
+export function buildWorld(scene, assets, renderer, quality) {
+  const low = !!(quality && quality.low);   // weak-phone profile: fewer lights, props, effects
   const { gltf, tex, hdri } = assets;
   const statics = [];
   const containers0mark = (arr) => { arr.forEach(c => { if (c) c.__isContainer = true; }); return arr; };
@@ -155,7 +159,7 @@ export function buildWorld(scene, assets, renderer) {
   const sun = new THREE.DirectionalLight(0xffb070, 3.1);
   sun.position.set(-38, 26, 20);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.mapSize.set(low ? 512 : 1024, low ? 512 : 1024);
   const d = 46;
   sun.shadow.camera.left = -d; sun.shadow.camera.right = d;
   sun.shadow.camera.top = d; sun.shadow.camera.bottom = -d;
@@ -167,16 +171,21 @@ export function buildWorld(scene, assets, renderer) {
   const hemi = new THREE.HemisphereLight(0x9db4d4, 0x3a2c1e, 0.95);
   scene.add(hemi);
   // rim light from behind the player's shoulder line so characters separate from the boxes
-  const rim = new THREE.DirectionalLight(0x9fc4ff, 1.5);
+  // (the low profile folds these into the hemisphere light: every extra light is per-pixel cost)
+  const rim = new THREE.DirectionalLight(0x9fc4ff, low ? 1.9 : 1.5);
   rim.position.set(18, 12, 26);
-  scene.add(rim);
-  const fill = new THREE.DirectionalLight(0xffd9b0, 0.7);
-  fill.position.set(-10, 6, 10);
-  scene.add(fill);
+  scene.add(rim);                       // kept on phones: it is what separates the bots from the boxes
+  if (!low) {
+    const fill = new THREE.DirectionalLight(0xffd9b0, 0.7);
+    fill.position.set(-10, 6, 10);
+    scene.add(fill);
+  } else {
+    hemi.intensity = 1.25;
+  }
 
   // ---- ground
   const G = 84;
-  const g = ground(G, tex);
+  const g = ground(G, tex, quality);
   scene.add(g); statics.push(g);
   g.children.forEach(c => { if (c.isMesh) c.raycast = () => {}; });
 
@@ -271,13 +280,18 @@ export function buildWorld(scene, assets, renderer) {
     [gltf.ammoBox, -2, 14, 0.7, 0.6], [gltf.ammoBox, -2.6, 14.4, 0.2, 0.6],
     [gltf.ammoBox, 8, 0.5, 0.2, 0.6], [gltf.ammoBox, -8, -1.5, 0.9, 0.6],
   ];
-  for (const [m, x, z, ry, s] of cover) add(place(m, { x, y: 0, z, ry, size: s }));
+  let ci = 0;
+  for (const [m, x, z, ry, s] of cover) {
+    // the low profile keeps every other small prop: same cover rhythm, half the draw calls
+    if (low && (ci++ % 2)) continue;
+    add(place(m, { x, y: 0, z, ry, size: s }));
+  }
 
   // ---- props: pipes, lamps, gate
   add(place(gltf.pipes, { x: -26, y: 0, z: 2, ry: Math.PI / 2, size: 6 }));
   add(place(gltf.pipes, { x: 25, y: 0, z: -2, ry: -Math.PI / 2, size: 5 }));
   // warm practical lights hanging over the yard (light objects are not art assets)
-  for (const [x, z] of [[-14, 14], [14, 14], [-14, -18], [14, -18]]) {
+  if (!low) for (const [x, z] of [[-14, 14], [14, 14], [-14, -18], [14, -18]]) {
     const p = new THREE.PointLight(0xffb066, 18, 22, 2.0);
     p.position.set(x, 5.4, z);
     scene.add(p);

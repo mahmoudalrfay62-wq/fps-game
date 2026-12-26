@@ -42,7 +42,7 @@ export class Bots {
       hit: this.pick(/hitrecieve_2|hitrecieve/i, null),
     };
     console.log('bot clips chosen', this.A);
-    this.build(5);
+    this.build((hooks && hooks.count) || 5);
   }
 
   build(n) {

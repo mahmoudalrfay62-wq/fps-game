@@ -32,7 +32,7 @@ const colliders = [];
 const ray = new THREE.Raycaster();
 const downRay = new THREE.Raycaster();
 downRay.far = 6;
-let mouseDown = false, lastShot = 0, recoil = 0, recoilKick = 0, spread = 0, bobT = 0;
+let mouseDown = false, lastShot = 0, recoil = 0, recoilKick = 0, spread = 0, bobT = 0, shake = 0;
 let pointerLocked = false;
 let net = null;
 const remotes = new Map();   // peerId -> {group, mixer, pos, ry, hp, name}
@@ -52,12 +52,15 @@ function viewport() {
 async function boot() {
   const Q = new URLSearchParams(location.search);
   const mobile = matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
-  renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Q.has('capture') || mobile ? 1 : Math.min(devicePixelRatio || 1, 1.5));
+  // weak-phone profile (Galaxy S8 class): the hard constraint on this build. ?hq=1 / ?low=1 override it.
+  const LOW = Q.has('hq') ? false : (Q.has('low') ? true : mobile);
+  renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: !LOW, powerPreference: 'high-performance' });
+  // 0.7 render scale on a phone: ~half the pixels of 1.0, upscaled by the browser
+  renderer.setPixelRatio(Q.has('capture') ? 1 : (LOW ? 0.8 : Math.min(devicePixelRatio || 1, 1.5)));
   const vp0 = viewport();
   document.documentElement.classList.toggle('rot', vp0.rot);
   renderer.setSize(vp0.w, vp0.h);
-  renderer.shadowMap.enabled = !Q.has('capture') && !mobile;
+  renderer.shadowMap.enabled = !Q.has('capture') && !LOW;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
@@ -74,14 +77,14 @@ async function boot() {
     $('loadTxt').textContent = `بنحمّل الأصول… ${pc}%`;
   });
   console.log('boot: assets ok');
-  world = buildWorld(scene, assets, renderer);
+  world = buildWorld(scene, assets, renderer, { low: LOW });
   console.log('boot: world ok');
   colliders.push(...world.statics);
 
   sfx = new Sfx();
   buildWeapon();
   console.log('boot: weapon ok');
-  bots = new Bots(scene, assets, colliders, { onKill: onBotKilled, onPlayerHit: onPlayerHit, sfx });
+  bots = new Bots(scene, assets, colliders, { onKill: onBotKilled, onPlayerHit: onPlayerHit, sfx, count: LOW ? 3 : 5 });
   console.log('boot: bots ok');
   resetMatch();
   console.log('boot: match ok');
@@ -117,8 +120,14 @@ async function boot() {
     get net() { return net; },
     remotes: () => remotes.size,
     info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, frames: state.frames }),
+    quality: { low: LOW, pixelRatio: renderer.getPixelRatio(), bots: bots.list.length },
+    sceneInfo: () => { renderer.autoClear = true; renderer.render(scene, camera); return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles }; },
     view: () => ({ w: renderer.domElement.clientWidth, h: renderer.domElement.clientHeight, rot: document.documentElement.classList.contains('rot'), iw: innerWidth, ih: innerHeight }),
     touch: { move: tMove, look: tLook },
+    camPose: () => ({ x: camera.position.x, y: camera.position.y, z: camera.position.z,
+      rx: camera.rotation.x, ry: camera.rotation.y, rz: camera.rotation.z, fov: camera.fov }),
+    weaponPose: () => { const h = weaponRig.userData.holder;
+      return { x: h.position.x, y: h.position.y, z: h.position.z, rx: h.rotation.x, ry: h.rotation.y, rz: h.rotation.z }; },
     dbg: () => ({ mouseDown, phase: state.phase, reloading: state.reloading, ammo: state.ammo, alive: state.alive, lastShot }) };
   const q = new URLSearchParams(location.search);
   if (q.has('auto')) {
@@ -189,6 +198,7 @@ function buildWeapon() {
   weaponRig.add(holder);
   weaponRig.userData.holder = holder;
   weaponRig.userData.base = holder.position.clone();
+  weaponRig.userData.baseRot = holder.rotation.clone();
 
   // muzzle flash sprite from the Kenney particle pack
   const flashTex = new THREE.TextureLoader().load('./assets/ui/particles/flare_01.png');
@@ -249,7 +259,7 @@ function resetPlayer() {
   player = {
     pos: SPAWNS[0].clone(), vel: new THREE.Vector3(),
     yaw: Math.PI, pitch: 0, onGround: true, crouch: false, sprinting: false,
-    eye: CFG.eye, step: 0,
+    eye: CFG.eye, step: 0, moveAmt: 0, dip: 0, dipV: 0,
   };
   camera.position.copy(player.pos).setY(CFG.eye);
 }
@@ -441,6 +451,7 @@ function shoot(now) {
   state.ammo--;
   updateHud();
   recoilKick = 1;
+  shake = Math.min(shake + 0.65, 1.6);
   recoil = Math.min(recoil + 0.9, 5.5);
   spread = Math.min(spread + 0.0042, 0.03);
   muzzle.material.opacity = 1;
@@ -642,19 +653,41 @@ function movePlayer(dt) {
   groundRay.firstHitOnly = true;
   const gh = groundRay.intersectObjects(colliders, false);
   const floorY = gh.length ? gh[0].point.y : 0;
-  if (p.pos.y <= floorY + 0.02) { p.pos.y = floorY; p.vel.y = 0; p.onGround = true; }
+  if (p.pos.y <= floorY + 0.02) {
+    if (p.vel.y < -3.5) p.dipV -= Math.min(9, -p.vel.y) * 0.075;   // landing dip
+    p.pos.y = floorY; p.vel.y = 0; p.onGround = true;
+  }
   else p.onGround = false;
 
   // head room when crouching
   p.eye += ((p.crouch ? CFG.eyeCrouch : CFG.eye) - p.eye) * Math.min(1, dt * 12);
 
-  // camera
-  const moving = wish.lengthSq() > 0.1 && p.onGround;
-  if (moving) p.step += dt * (p.sprinting ? 11 : 7.5);
-  const bobY = moving ? Math.sin(p.step) * 0.022 : 0;
-  const bobX = moving ? Math.cos(p.step * 0.5) * 0.016 : 0;
-  camera.position.set(p.pos.x + bobX * 0.2, p.pos.y + p.eye + bobY, p.pos.z);
-  camera.rotation.set(p.pitch + recoil * 0.012, p.yaw, Math.sin(p.step * 0.5) * 0.004);
+  // ---- movement feel: bob driven by real speed, landing dip, fire shake, sprint fov
+  const speedNow = Math.hypot(p.vel.x, p.vel.z);
+  const moving = speedNow > 0.6 && p.onGround;
+  const target = moving ? clamp(speedNow / CFG.walk, 0, 1.35) : 0;
+  p.moveAmt += (target - p.moveAmt) * Math.min(1, dt * 9);
+  if (p.moveAmt > 0.02) p.step += dt * (p.sprinting ? 12.6 : 9.2);
+  const bA = p.moveAmt * (p.sprinting ? 1.5 : 1);
+  const bobY = Math.sin(p.step * 2) * 0.030 * bA;
+  const bobX = Math.cos(p.step) * 0.024 * bA;
+  const roll = Math.cos(p.step) * 0.009 * bA;
+
+  p.dipV += (-p.dip * 120 - p.dipV * 15) * dt;
+  p.dip += p.dipV * dt;
+
+  shake *= Math.exp(-dt * 11);
+  const shX = (Math.random() - 0.5) * shake * 0.028;
+  const shY = (Math.random() - 0.5) * shake * 0.028;
+
+  const fovTarget = 74 + (p.sprinting && moving ? 4.5 : 0);
+  if (Math.abs(camera.fov - fovTarget) > 0.05) {
+    camera.fov += (fovTarget - camera.fov) * Math.min(1, dt * 7);
+    camera.updateProjectionMatrix();
+  }
+
+  camera.position.set(p.pos.x + bobX * 0.55, p.pos.y + p.eye + bobY + p.dip, p.pos.z);
+  camera.rotation.set(p.pitch + recoil * 0.012 + shY, p.yaw + shX, roll);
   if (sfx && moving) sfx.footstep(dt, p.sprinting);
 }
 
@@ -664,13 +697,29 @@ function updateWeapon(dt) {
   spread = Math.max(0, spread - dt * 0.045);
   const h = weaponRig.userData.holder;
   const base = weaponRig.userData.base;
+  const br = weaponRig.userData.baseRot;
+  const ud = weaponRig.userData;
+  const p = player;
+  // the gun lags a beat behind the view when you swing it
+  const dYaw = p.yaw - (ud.ly ?? p.yaw), dPitch = p.pitch - (ud.lp ?? p.pitch);
+  ud.ly = p.yaw; ud.lp = p.pitch;
+  ud.swayX = (ud.swayX || 0) + (clamp(dYaw * 3.4, -0.06, 0.06) - (ud.swayX || 0)) * Math.min(1, dt * 10);
+  ud.swayY = (ud.swayY || 0) + (clamp(dPitch * 2.8, -0.045, 0.045) - (ud.swayY || 0)) * Math.min(1, dt * 10);
+  // carried bob, in counter-phase to the head
+  const m = p.moveAmt || 0;
+  const wbx = Math.cos(p.step + 1.1) * 0.014 * m;
+  const wby = Math.sin((p.step + 1.1) * 2) * 0.011 * m;
   const sway = Math.sin(performance.now() * 0.0016) * 0.004;
   h.position.set(
-    base.x + sway + recoil * 0.0022,
-    base.y + Math.cos(performance.now() * 0.0013) * 0.003 + recoilKick * 0.012,
+    base.x + sway + ud.swayX + wbx + recoil * 0.0022,
+    base.y + Math.cos(performance.now() * 0.0013) * 0.003 + ud.swayY + wby + recoilKick * 0.012,
     base.z + recoilKick * 0.055
   );
-  h.rotation.x = -recoilKick * 0.16;
+  h.rotation.set(
+    br.x - recoilKick * 0.16,
+    br.y + ud.swayY * 2.4,
+    br.z + wbx * 1.6 + ud.swayX * 1.2
+  );
   weaponRig.userData.flashLight.intensity *= 0.72;
   if (!window.__holdFlash) muzzle.material.opacity *= 0.55;
   if (muzzle.material.opacity < 0.02) muzzle.material.opacity = 0;
