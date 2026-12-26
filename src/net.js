@@ -112,7 +112,8 @@ export class Net {
 
   sendEvent(payload) {
     if (!this.ws || this.ws.readyState !== 1) return;
-    this.ws.send(JSON.stringify({ t: 'say', text: '@fps|' + payload }));
+    // the name rides along: a LAN room has no server to stamp the sender
+    this.ws.send(JSON.stringify({ t: 'say', text: '@fps|' + payload, name: (this.me && this.me.name) || this.name }));
   }
 
   close() {

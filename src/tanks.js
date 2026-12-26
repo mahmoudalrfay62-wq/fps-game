@@ -31,7 +31,15 @@ export class Tank {
     this.group = new THREE.Group();
 
     // one tank per model can use the loaded scene itself; extras get a skeleton-aware clone
-    const root = src.__used ? skelClone(src.scene) : (src.__used = true, src.scene);
+    let root;
+    if (!src.__used) { src.__used = true; root = src.scene; }
+    else {
+      // the first tank moved and scaled the loaded scene itself, so a clone has to start clean
+      root = skelClone(src.scene);
+      root.position.set(0, 0, 0);
+      root.rotation.set(0, 0, 0);
+      root.scale.set(1, 1, 1);
+    }
     root.traverse(n => {
       if (n.isMesh) {
         n.castShadow = true; n.receiveShadow = true;
@@ -125,7 +133,7 @@ export class Tank {
   aimDir(out = new THREE.Vector3()) {
     const a = this.yaw + this.turretYaw;
     const p = this.gunPitch;
-    return out.set(Math.sin(a) * Math.cos(p), Math.sin(p), Math.cos(a) * Math.cos(p)).normalize();
+    return out.set(-Math.sin(a) * Math.cos(p), Math.sin(p), -Math.cos(a) * Math.cos(p)).normalize();
   }
 
   /** muzzle world position: ahead of the turret, at gun height */
@@ -133,9 +141,9 @@ export class Tank {
     const a = this.yaw + this.turretYaw;
     const fwd = this.halfLen * 0.85;
     return out.set(
-      this.pos.x + Math.sin(a) * fwd,
+      this.pos.x - Math.sin(a) * fwd,
       this.pos.y + this.height * 0.72,
-      this.pos.z + Math.cos(a) * fwd);
+      this.pos.z - Math.cos(a) * fwd);
   }
 
   /** throttle -1..1, steer -1..1 (positive = turn right) */
@@ -152,8 +160,8 @@ export class Tank {
 
     // the hull does not drive through containers: probe ahead with the same BVH ray the player uses
     if (this.speed !== 0) {
-      const dirX = Math.sin(this.yaw) * Math.sign(this.speed);
-      const dirZ = Math.cos(this.yaw) * Math.sign(this.speed);
+      const dirX = -Math.sin(this.yaw) * Math.sign(this.speed);
+      const dirZ = -Math.cos(this.yaw) * Math.sign(this.speed);
       let blocked = false;
       if (this.colliders && this.colliders.length) {
         const ray = this._ray || (this._ray = new THREE.Raycaster());
@@ -190,7 +198,7 @@ export class Tank {
 
   /** swing the turret toward a world direction, guns elevate toward it */
   aimAt(dir, dt, rate = TANK.turretRate) {
-    const want = Math.atan2(dir.x, dir.z) - this.yaw;
+    const want = Math.atan2(-dir.x, -dir.z) - this.yaw;
     const d = wrapPi(want - this.turretYaw);
     const step = rate * dt;
     this.turretYaw = wrapPi(this.turretYaw + clamp(d, -step, step));
@@ -244,26 +252,36 @@ export class War {
     return t;
   }
 
-  setup(playerName = 'أنت') {
+  setup(playerName = 'أنت', side = 0) {
     for (const t of this.tanks) { this.root.remove(t.group); }
     this.tanks.length = 0;
     this.shells.length = 0;
-    // Egypt (the player's side) at the south end, Argentina at the north end
-    this.player = this.make(0, playerName);
-    this.player.place(0, 46, Math.PI);
+    this.playerSide = side;
+    const enemySide = 1 - side;
+    const solo = !(this.hooks.peerPresent && this.hooks.peerPresent());
+    // side 0 = Egypt (south end), side 1 = Argentina (north end). The local player always
+    // drives his own side and faces the other base.
+    this.player = this.make(side, playerName);
+    this.player.place(0, side === 0 ? 46 : -46, side === 0 ? 0 : Math.PI);
     this.player.turretYaw = 0;
     this.enemies = [];
     this.allies = [];
-    const spots = [[-14, -54, 0], [14, -54, 0], [0, -62, 0]];
-    spots.forEach((s, i) => {
-      const t = this.make(1, 'الأرجنتين ' + (i + 1));
+    const ez = enemySide === 0 ? 46 : -54;
+    const ey = enemySide === 0 ? 0 : Math.PI;
+    const spots = [[-14, ez, ey], [14, ez, ey], [0, ez + (enemySide === 0 ? 10 : -8), ey]];
+    if (solo) spots.forEach((sp, i) => {
+      const t = this.make(enemySide, (enemySide === 1 ? 'الأرجنتين ' : 'مصر ') + (i + 1));
       if (!t) return;
-      t.place(s[0], s[1], s[2]);
+      t.place(sp[0], sp[1], sp[2]);
       t.ai = { fire: 1.5 + i * 0.9, hold: false };
       this.enemies.push(t);
     });
-    const ally = this.make(0, 'مصر ٢');
-    if (ally) { ally.place(-11, 50, Math.PI); ally.ai = { follow: true }; this.allies.push(ally); }
+    const ally = solo ? this.make(side, 'معاك') : null;
+    if (ally) {
+      ally.place(side === 0 ? -11 : 11, side === 0 ? 50 : -50, side === 0 ? 0 : Math.PI);
+      ally.ai = { follow: true };
+      this.allies.push(ally);
+    }
     this.player.sync();
     return this.player;
   }
@@ -297,7 +315,19 @@ export class War {
     return sh;
   }
 
+  /** a shell fired by the other player: picture only, his HIT event carries the damage */
+  remoteShell(at, dir, team = 1) {
+    const geo = this._shellGeo || (this._shellGeo = new THREE.SphereGeometry(0.16, 6, 5));
+    const mat = new THREE.MeshBasicMaterial({ color: 0xffd08a, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false });
+    const sh = { pos: at.clone(), vel: dir.clone().multiplyScalar(TANK.shellSpeed), team, owner: null, life: 5, mesh: new THREE.Mesh(geo, mat), trail: 0, visual: true };
+    sh.mesh.position.copy(at);
+    this.root.add(sh.mesh);
+    this.shells.push(sh);
+    return sh;
+  }
+
   update(dt, playerTank) {
+    if (!playerTank) return;
     const P = playerTank;
     // --- enemy AI: advance, stop at range, swing the turret, fire on a timer
     for (const e of this.enemies) {
@@ -305,7 +335,7 @@ export class War {
       const to = new THREE.Vector3().subVectors(P.pos, e.pos);
       const dist = to.length();
       to.y = 0;
-      const wantYaw = Math.atan2(to.x, to.z);
+      const wantYaw = Math.atan2(-to.x, -to.z);
       const diff = wrapPi(wantYaw - e.yaw);
       const thr = dist > 40 ? 1 : (dist < 22 ? -0.5 : 0);
       const steer = clamp(diff * 1.6, -1, 1);
@@ -315,7 +345,7 @@ export class War {
       const aim = lead.sub(e.pos.clone().setY(e.pos.y + e.height * 0.7)).normalize();
       e.aimAt(aim, dt, TANK.turretRate * 0.85);
       e.ai.fire -= dt;
-      const aligned = Math.abs(wrapPi(Math.atan2(aim.x, aim.z) - (e.yaw + e.turretYaw))) < 0.16;
+      const aligned = Math.abs(wrapPi(Math.atan2(-aim.x, -aim.z) - (e.yaw + e.turretYaw))) < 0.16;
       if (e.ai.fire <= 0 && dist < 70 && aligned && e.cool <= 0) {
         e.ai.fire = 4.2 + Math.random() * 2.4;
         this.fire(e, aim, 0.026);
@@ -327,7 +357,7 @@ export class War {
       const tgt = this.enemies.find(x => x.alive);
       if (!tgt) { a.drive(dt, 0, 0); continue; }
       const to = new THREE.Vector3().subVectors(tgt.pos, a.pos); const dist = to.length();
-      const wantYaw = Math.atan2(to.x, to.z);
+      const wantYaw = Math.atan2(-to.x, -to.z);
       const diff = wrapPi(wantYaw - a.yaw);
       a.drive(dt, dist > 34 ? 0.85 : -0.3, Math.abs(diff) > 0.6 ? clamp(diff * 1.5, -1, 1) : 0);
       const aim = tgt.pos.clone().setY(tgt.pos.y + tgt.height * 0.7).sub(a.pos).normalize();
@@ -345,9 +375,19 @@ export class War {
       s.mesh.position.copy(s.pos);
       s.trail -= dt;
       if (s.trail <= 0) { s.trail = 0.045; if (this.hooks.onTrail) this.hooks.onTrail(s.pos); }
-      let done = false, hitTank = null;
+      let done = false, hitTank = null, hitRemote = null;
       if (s.pos.y <= 0.25) done = true;
-      if (!done) {
+      if (!done && !s.visual) {
+        // the friend's tank is not in this.tanks: it lives on the network, so it is offered here
+        for (const rt of (this.hooks.remoteTanks ? this.hooks.remoteTanks() : [])) {
+          if (!rt || !rt.pos) continue;
+          // a forgiving cylinder test on the hull: the shell is fast and the peer's tank is
+          // only a network position, so a sphere test misses at range
+          const dx = s.pos.x - rt.pos.x, dz = s.pos.z - rt.pos.z;
+          if (Math.hypot(dx, dz) < (rt.halfLen || 3.3) + 1.6 && s.pos.y < 7.5) { hitRemote = rt; done = true; break; }
+        }
+      }
+      if (!done && !s.visual) {
         for (const t of this.tanks) {
           if (!t.alive || t.team === s.team) continue;
           const c = t.pos.clone().setY(t.pos.y + t.height * 0.55);
@@ -359,7 +399,8 @@ export class War {
         s.mesh.material.dispose();
         this.shells.splice(i, 1);
         if (this.hooks.onExplode) this.hooks.onExplode(s.pos.clone(), hitTank ? 1 : 0.7);
-        if (hitTank) this.blast(hitTank, s.pos, s.owner);
+        if (hitTank && !s.visual) this.blast(hitTank, s.pos, s.owner);
+        if (hitRemote && this.hooks.onRemoteBlast) this.hooks.onRemoteBlast(hitRemote, s.pos);
       } else if (s.life <= 0) {
         this.root.remove(s.mesh); s.mesh.material.dispose(); this.shells.splice(i, 1);
       }

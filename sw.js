@@ -2,10 +2,14 @@
 // guest loads it from this cache, not from the network.
 // BUILD is rewritten by tools/build.sh on every build, so a new publish always gets a
 // fresh cache and the old one is deleted on activate. Never ship this file with a stale BUILD.
-const BUILD = '20261227-010521';
+const BUILD = '20261227-013418';
 const CACHE = 'dust-fps-' + BUILD;
 const CORE = ['./', './index.html', './src/style.css', './src/main.js', './src/world.js',
-  './src/bots.js', './src/sfx.js', './src/net.js', './src/rtc.js', './assets/lib/qr/qrcode.js', './assets/lib/qr/jsQR.js'];
+  './src/bots.js', './src/sfx.js', './src/net.js', './src/rtc.js', './src/tanks.js',
+  './assets/lib/qr/qrcode.js', './assets/lib/qr/jsQR.js',
+  // war mode: a phone that has never played online still needs the tanks and the flags cached
+  './assets/models/tank-a.glb', './assets/models/tank-b.glb',
+  './assets/tex/flags/egypt.png', './assets/tex/flags/argentina.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(
@@ -26,6 +30,9 @@ self.addEventListener('activate', e => {
 function isShell(req, u) {
   if (req.mode === 'navigate') return true;
   const p = u.pathname;
+  // modules are code, not art: a stale cached module after a publish runs the old game,
+  // so they go network-first with the cache as the offline fallback
+  if (p.endsWith('.js') || p.endsWith('.mjs')) return true;
   return p.endsWith('/') || p.endsWith('/index.html') || p.endsWith('/sw.js');
 }
 

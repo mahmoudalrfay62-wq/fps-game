@@ -1,7 +1,7 @@
 // main.js — game loop, player, weapon, HUD wiring.
 import * as THREE from 'three';
 import { loadAssets, buildWorld, buildWarWorld, buildMapWorld, MAPS, SPAWNS } from './world.js';
-import { War, TANK } from './tanks.js';
+import { War, Tank, TANK } from './tanks.js';
 import { Bots } from './bots.js';
 import { Sfx } from './sfx.js';
 import { Net } from './net.js';
@@ -156,10 +156,33 @@ async function boot() {
     war: () => startMatch('solo', false, 'war'),
     map: (id) => startMatch('solo', false, id),
     maps: () => MAPS.map(m => m.id),
+    modelTris: () => {
+      const out = {};
+      for (const [k, g] of Object.entries(assets.gltf || {})) {
+        if (!g || !g.scene) continue;
+        let t = 0;
+        g.scene.traverse(o => { if (o.isMesh && o.geometry) { const ge = o.geometry; t += (ge.index ? ge.index.count : ge.attributes.position.count) / 3; } });
+        out[k] = Math.round(t);
+      }
+      return out;
+    },
+    tris: () => {
+      let t = 0, meshes = 0;
+      const walk = o => { if (o.isMesh && o.geometry) { const g = o.geometry; const n = g.index ? g.index.count : (g.attributes.position ? g.attributes.position.count : 0); t += n / 3; meshes++; } for (const c of o.children) walk(c); };
+      if (worldGroup) walk(worldGroup);
+      return { tris: Math.round(t), meshes };
+    },
+    peers: () => [...remotes.values()].map(r => ({ name: r.name, isTank: !!r.isTank, alive: r.alive, pos: [+r.pos.x.toFixed(1), +r.pos.z.toFixed(1)] })),
+    boomRecv: () => state.boomRecv || 0,
+    remoteHook: () => { try { const f = war && war.hooks && war.hooks.remoteTanks; if (!f) return 'nohook'; const arr = f(); return { n: arr.length, hasTank: !!(arr[0] && arr[0].pos), pos: arr[0] && arr[0].pos ? [+arr[0].pos.x.toFixed(1), +arr[0].pos.z.toFixed(1)] : null, half: arr[0] && arr[0].halfLen }; } catch (e) { return 'err:' + e.message; } },
+    netCounts: () => ({ boomSent: state.boomSent || 0, boomRecv: state.boomRecv || 0, hitSent: state.hitSent || 0, hitRecv: state.hitRecv || 0, explosions: state.explosions || 0, at: state.lastBoomAt, peers: remotes.size }),
+    netReady: () => !!(net && net.me),
     worldInfo: () => ({ map: state.map, statics: colliders.length, groupKids: worldGroup ? worldGroup.children.length : 0, pos: player ? [+player.pos.x.toFixed(1), +player.pos.z.toFixed(1)] : null, yaw: player ? +player.yaw.toFixed(2) : null, spawn: world && world.spawn }),
     tank: () => playerTank,
     warState: () => war && { tanks: war.tanks.length, enemies: war.enemies.filter(t => t.alive).length, shells: war.shells.length, armour: playerTank && Math.round(playerTank.armour) },
     boom: () => fireTank(),
+    side: () => mySide(),
+    tp: (x, z, yaw) => { if (!playerTank) return null; playerTank.place(x, z, yaw === undefined ? playerTank.yaw : yaw); playerTank.sync(); return [+playerTank.pos.x.toFixed(1), +playerTank.pos.z.toFixed(1)]; },
     unfreeze: () => { state.freeze = false; },
     tankBox: () => {
       const t = playerTank; if (!t) return null;
@@ -449,9 +472,18 @@ function lanBind() {
     let m; try { m = JSON.parse(ev.data); } catch { return; }
     if (lanRole === 'host' && m.t === 'hello') {
       net.players.set('j1', { id: 'j1', name: m.name || 'لاعب' });
+      // a LAN room has no server to announce the room's map, so the host says it here
+      setTimeout(() => { try { if (state.map) net.sendEvent('MAP|' + state.map); } catch (e) {} }, 350);
+      setTimeout(maybeDuel, 900);
       const all = [...net.players.values()];
       shim.send(JSON.stringify({ t: 'welcome', you: { id: 'j1', name: m.name || 'لاعب' }, players: all }));
       net.handle(JSON.stringify({ t: 'welcome', you: net.me, players: all }));
+    } else if (m.t === 'say' && typeof m.text === 'string') {
+      // On the online server a 'say' is turned into a 'system' broadcast; a LAN room has no
+      // server, so that translation happens here or the events are silently dropped.
+      const payload = m.text.startsWith('@fps|') ? m.text.slice(5) : m.text;
+      const who = lanRole === 'host' ? (m.name || 'لاعب') : 'صاحب الهوت سبوت';
+      net.handle(JSON.stringify({ t: 'system', text: who + ' @fps|' + payload }));
     } else {
       if (m.t === 'pos' && !m.id) m.id = lanRole === 'host' ? 'j1' : 'h1';
       net.handle(JSON.stringify(m));
@@ -938,6 +970,9 @@ function loadWorld(kind) {
     worldGroup = null;
   }
   if (war) { war = null; playerTank = null; }
+  // avatars belong to the old map: a soldier on the war map has to come back as a tank
+  for (const r of remotes.values()) { if (r.group) scene.remove(r.group); }
+  remotes.clear();
   worldGroup = new THREE.Group();
   scene.add(worldGroup);
   colliders.length = 0;
@@ -955,11 +990,15 @@ function loadWorld(kind) {
   if (bots) { bots.colliders = colliders; }
 }
 
+/** which side this device plays: the hotspot guest takes Argentina, everyone else Egypt */
+function mySide() { return lanRole === 'guest' ? 1 : 0; }
+
 function startWar() {
   state.mode = 'war';
   state.map = 'war';
   if (!world || !world.flags) loadWorld('war');
   war = new War(worldGroup, assets, colliders, {
+    peerPresent: () => !!(net && net.me && net.players && net.players.size > 1),
     onFire: (tank, at, dir) => {
       if (sfx) { sfx.play('shot4', { gain: tank === playerTank ? 1.0 : 0.55, rate: 0.55 }); }
       if (tank === playerTank) {
@@ -968,11 +1007,25 @@ function startWar() {
         muzzleFlash(at, dir, 2.4);
       } else muzzleFlash(at, dir, 1.6);
       if (net && net.ws && net.ws.readyState === 1 && tank === playerTank) {
+        state.boomSent = (state.boomSent || 0) + 1;
         net.sendEvent(`BOOM|${at.x.toFixed(1)}|${at.y.toFixed(1)}|${at.z.toFixed(1)}|${dir.x.toFixed(2)}|${dir.y.toFixed(2)}|${dir.z.toFixed(2)}`);
       }
     },
     onTrail: at => smokePuff(at, 0.5, 0x8a8378, 0.35),
-    onExplode: (at, size) => explosion(at, size),
+    onExplode: (at, size) => {
+      state.explosions = (state.explosions || 0) + 1;
+      state.lastBoomAt = [+at.x.toFixed(1), +at.y.toFixed(1), +at.z.toFixed(1)];
+      explosion(at, size);
+      if (!net || !net.ws || net.ws.readyState !== 1) return;
+      for (const r of remotes.values()) {
+        if (!r.tank || !r.alive) continue;
+        const d = r.tank.pos.clone().setY(1.4).distanceTo(at);
+        if (d > TANK.splash) continue;
+        hitRemote(r, Math.round(110 * (1 - d / TANK.splash)) + 20);
+      }
+    },
+    remoteTanks: () => [...remotes.values()].filter(r => r.tank && r.alive).map(r => ({ pos: r.tank.pos, halfLen: r.tank.halfLen, r })),
+    onRemoteBlast: (rt, at) => { if (rt && rt.r) hitRemote(rt.r, 130); },
     onDamage: (tank, dmg, dead, owner) => {
       if (dead) {
         const mine = owner === playerTank;
@@ -990,7 +1043,8 @@ function startWar() {
       }
     },
   });
-  war.setup(net && net.me && net.me.name ? net.me.name : 'أنت');
+  if (net && net.ws && net.ws.readyState === 1) net.sendEvent('MAP|war');
+  war.setup(net && net.me && net.me.name ? net.me.name : 'أنت', mySide());
   playerTank = war.player;
   state.inTank = true;
   state.hp = 100;
@@ -999,14 +1053,40 @@ function startWar() {
   $('scoreBox').querySelector('.lbl').textContent = 'مصر / الأرجنتين';
 }
 
+/** damage dealt to a friend's tank: his own game applies it through the existing HIT event */
+function hitRemote(r, dmg) {
+  if (!r || !r.alive || !net || !net.ws || net.ws.readyState !== 1) return;
+  r.armour -= dmg;
+  state.hitSent = (state.hitSent || 0) + 1;
+  net.sendEvent(`HIT|${r.name}|${dmg}`);
+  if (r.armour <= 0) {
+    r.alive = false;
+    net.sendEvent(`KILL|${net.me && net.me.name}|${r.name}`);
+    state.score.you++; state.kills++;
+    feed(`<b>أنت</b> <i>✕</i> ${r.name}`);
+    updateHud();
+  }
+}
+
+/** a war room with a friend in it is a duel: drop the bot tanks once the peer is known */
+function maybeDuel() {
+  if (state.mode !== 'war' || !war) return;
+  const peers = net && net.players ? net.players.size : 1;
+  if (peers > 1 && war.enemies && war.enemies.length && !war.__duel) {
+    war.__duel = true;
+    resetMatch();
+  }
+}
+
 function tankDeath() {
   state.deaths++;
   state.alive = false;
   setTimeout(() => {
     if (state.mode !== 'war' || !war) return;
-    const fresh = war.make(0, net && net.me && net.me.name ? net.me.name : 'أنت');
+    const side = mySide();
+    const fresh = war.make(side, net && net.me && net.me.name ? net.me.name : 'أنت');
     if (!fresh) return;
-    fresh.place(0, 52, Math.PI);
+    fresh.place(0, side === 0 ? 46 : -46, side === 0 ? 0 : Math.PI);
     war.player = fresh; playerTank = fresh;
     state.hp = 100; state.alive = true;
     updateHud();
@@ -1040,7 +1120,7 @@ function resetMatch() {
   state.streak = 0; state.bestStreak = 0;
   if (state.mode === 'war') {
     if (!war) startWar();
-    else { war.setup(net && net.me && net.me.name ? net.me.name : 'أنت'); playerTank = war.player; state.inTank = true; state.hp = 100; }
+    else { war.setup(net && net.me && net.me.name ? net.me.name : 'أنت', mySide()); playerTank = war.player; state.inTank = true; state.hp = 100; }
     if (bots) bots.list.forEach(b => { b.mesh.visible = false; });
     if (weaponRig) weaponRig.visible = false;
     updateHud();
@@ -1677,7 +1757,7 @@ function moveTank(dt) {
 
   // camera sits on the turret roof looking down the barrel
   const a = t.yaw + t.turretYaw;
-  const fwd = new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
+  const fwd = new THREE.Vector3(-Math.sin(a), 0, -Math.cos(a));
   const bob = Math.sin(performance.now() * 0.006) * 0.02 * Math.min(1, Math.abs(t.speed) / 4);
   shake *= Math.exp(-dt * 9);
   const shX = (Math.random() - 0.5) * shake * 0.03;
@@ -1788,7 +1868,16 @@ function simulate(dt) {
       bots.update(dt, player.pos, state.phase === 'play');
     }
     if (net && net.ws && net.ws.readyState === 1) net.sendPos(player.pos.x, player.pos.y, player.pos.z, player.yaw);
-    for (const r of remotes.values()) { r.mixer.update(dt); }
+    for (const r of remotes.values()) {
+      r.mixer.update(dt);
+      if (r.tank && player) {
+        r.tank.pos.set(r.pos.x, 0, r.pos.z);
+        r.tank.yaw = r.ry;
+        const aim = new THREE.Vector3().subVectors(player.pos, r.pos).setY(0.2).normalize();
+        r.tank.aimAt(aim, dt, 2.2);
+        r.tank.sync();
+      }
+    }
     state.timeLeft -= dt;
     if (state.timeLeft <= 0) { state.timeLeft = 0; endMatch(state.score.you > state.score.them); }
     if (Math.floor(state.timeLeft) !== Math.floor(state.timeLeft + dt)) updateHud();
@@ -1814,6 +1903,7 @@ function loop() {
 
 // ------------------------------------------------------------------ online
 function makeRemoteAvatar(name) {
+  if (state.mode === 'war') return makeRemoteTank(name);
   const src = assets.gltf.swat;
   if (!src) return null;
   const g = skelClone(src.scene);
@@ -1824,6 +1914,17 @@ function makeRemoteAvatar(name) {
   if (act) act.play();
   scene.add(g);
   return { group: g, mixer, act, name, pos: new THREE.Vector3(0, -99, 0), ry: 0, hp: 100 };
+}
+
+/** a friend in a war room drives a tank, not a soldier: same model, his own flag, turret on you */
+function makeRemoteTank(name) {
+  const team = 1 - mySide();                      // the friend is always the other flag
+  const src = (team === 0 ? assets.gltf.tankA : assets.gltf.tankB) || assets.gltf.tankA;
+  if (!src) return null;
+  const t = new Tank(src, { team, flagTex: team === 0 ? assets.tex.flagEG : assets.tex.flagAR, name, colliders: null });
+  t.group.position.set(0, -99, 0);
+  worldGroup ? worldGroup.add(t.group) : scene.add(t.group);
+  return { group: t.group, tank: t, mixer: t.mixer, name, pos: new THREE.Vector3(0, -99, 0), ry: 0, hp: 100, armour: TANK.armour, alive: true, isTank: true };
 }
 
 function ensureRemote(p) {
@@ -1837,6 +1938,7 @@ function ensureRemote(p) {
   if (p.ry !== undefined) r.ry = p.ry;
   r.group.position.copy(r.pos);
   r.group.rotation.y = r.ry;
+  if (r.tank) { r.tank.pos.set(r.pos.x, 0, r.pos.z); r.tank.yaw = r.ry; r.tank.sync(); }
   return r;
 }
 
@@ -1866,12 +1968,23 @@ function hookNet() {
   net.__hooked = true;
   net.on('welcome', m => {
     // on a hotspot there is no room code — only the online rooms have one
+    setTimeout(maybeDuel, 900);
     const where = m && m.room && m.room.code ? `الغرفة ${m.room.code}` : 'التليفون التاني';
     const n = (m && m.players && m.players.length) || 1;
     $('netStat').textContent = `متصل بـ${where} — ${n} لاعب`;
   });
   net.on('players', ps => {
     $('netStat').textContent = `${ps.size} لاعب في الغرفة`;
+    // a room plays one map: tell the guest which one, so a war room puts both players in tanks
+    if (ps.size > 1 && state.map && net.ws && net.ws.readyState === 1) {
+      const now = performance.now();
+      if (now - (net.__mapSent || 0) > 2500) { net.__mapSent = now; net.sendEvent('MAP|' + state.map); }
+      // a friend is here: the war becomes a duel, so the bot tanks go away
+      if (state.mode === 'war' && war && war.enemies && war.enemies.length && !war.__duel) {
+        war.__duel = true;
+        resetMatch();
+      }
+    }
     for (const p of ps.values()) if (!net.me || p.id !== net.me.id) ensureRemote(p);
     for (const id of [...remotes.keys()]) if (!ps.has(id)) { const r = remotes.get(id); scene.remove(r.group); remotes.delete(id); }
   });
@@ -1879,8 +1992,20 @@ function hookNet() {
   net.on('event', ev => {
     const parts = String(ev.payload).split('|');
     if (parts[0] === 'HIT') {
+      state.hitRecv = (state.hitRecv || 0) + 1;
       const [_, target, dmg] = parts;
       if (net.me && target === net.me.name) onPlayerHit(Number(dmg) || 12);
+    } else if (parts[0] === 'BOOM') {
+      // a friend's shell: the blast that hurts is his own HIT event, this one is the picture
+      const [_, x, y, z, dx, dy, dz] = parts;
+      const at = new THREE.Vector3(+x, +y, +z);
+      const dir = new THREE.Vector3(+dx, +dy, +dz).normalize();
+      state.boomRecv = (state.boomRecv || 0) + 1;
+      if (war) war.remoteShell(at, dir, 1);
+      if (sfx) sfx.play('shot4', { gain: 0.6, rate: 0.6 });
+    } else if (parts[0] === 'MAP') {
+      const id = parts[1];
+      if (id && MAPS.some(m => m.id === id) && state.map !== id) startMatch('solo', false, id);
     } else if (parts[0] === 'KILL') {
       const [_, killer, victim] = parts;
       if (net.me && killer === net.me.name) { state.score.you++; state.kills++; feed(`<b>أنت</b> <i>✕</i> ${victim}`); }

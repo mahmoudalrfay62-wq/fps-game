@@ -535,96 +535,80 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
   };
 
   if (id === 'warehouse') {
-    // five long container rows, tight alleys, chain-link at both ends, lamps down the middle
-    for (let row = 0; row < 5; row++) {
-      const z = -24 + row * 12;
-      for (let i = -4; i <= 4; i++) {
-        if (row % 2 === 1 && Math.abs(i) === 1) continue;           // a door between rows
+    // containers are the cheap prop in this kit (1-2k tris each); chain-link and crates are not
+    for (let row = 0; row < 4; row++) {
+      const z = -22 + row * 14;
+      for (let i = -4; i <= 3; i++) {
+        if (row === 1 && i === -1) continue;                        // a door between rows
         box(cont[(row * 3 + i + 9) % 3], i * CL, z, 0, CL);
-        if (row === 0 || row === 3) box(cont[(row + i + 7) % 3], i * CL, z, 0, CL, 2.6);
+        if (!low && (row === 0 || row === 3) && i < 2) box(cont[(row + i + 7) % 3], i * CL, z, 0, CL, 2.6);
       }
     }
-    run(gltf.chainlink, -27, -30, 27, -30, 7, 0, 8);
-    run(gltf.chainlink, -27, 30, 27, 30, 7, 0, 8);
-    run(gltf.chainlink, -27, -18, -27, 18, 5, Math.PI / 2, 8);
-    run(gltf.chainlink, 27, -18, 27, 18, 5, Math.PI / 2, 8);
-    for (const [x, z] of [[-4, 0], [4, 0], [-4, -12], [4, 12], [-4, 24], [4, -24]]) box(gltf.lamp, x, z, 0, 5.6);
-    for (const [x, z] of [[-4, 0], [4, 0], [-4, -12], [4, 12], [-4, 24], [4, -24], [-18, 6], [18, -6]]) {
+    run(gltf.chainlink, -20, -30, 20, -30, 1, 0, 8);
+    run(gltf.chainlink, -20, 30, 20, 30, 1, 0, 8);
+    for (const [x, z] of [[-4, 0], [4, 0], [-4, -14], [4, 14]]) box(gltf.lamp, x, z, 0, 5.6);
+    for (const [x, z] of [[-4, 0], [4, 0], [-4, -14], [4, 14], [-4, 24], [4, -24], [-18, 6], [18, -6]]) {
       const pl = new THREE.PointLight(0xffc98a, low ? 24 : 18, 32, 2.0);
       pl.position.set(x, 5.2, z);
       root.add(pl);
     }
+    run(gltf.sandbag, -22, 6, 22, 6, 10, 0, 1.7);
+    run(gltf.sandbag, -22, -6, 22, -6, 10, 0, 1.7);
     scatter(26, [-25, 25], [-30, 30], [[0, 30, 6], [0, -30, 6]]);
-    run(gltf.barrier, -20, 6, 20, 6, 5, 0, 2.3);
-    run(gltf.barrier2, -20, -6, 20, -6, 5, Math.PI, 2.3);
-    for (let i = 0; i < 5; i++) box(gltf.pipes, -22 + i * 11, 30, Math.PI / 2, 5.6);
+    run(gltf.barrier2, -20, 12, 20, 12, 3, 0, 2.3);
+    run(gltf.barrier2, -20, -12, 20, -12, 3, Math.PI, 2.3);
+    for (let i = 0; i < 4; i++) box(i % 2 ? gltf.crate : gltf.crateOld, -12 + i * 8, 26, i * 0.5, 1.25);
   } else if (id === 'market') {
-    // a courtyard of stalls in a broken spiral, walls of fort pieces on three sides
+    // stalls of cheap props in a broken spiral, a container block in the middle
     const R = [];
-    for (let i = 0; i < 34; i++) { const a = i * 0.40, r = 4 + i * 0.80; R.push([Math.cos(a) * r, Math.sin(a) * r]); }
+    for (let i = 0; i < 32; i++) { const a = i * 0.40, r = 4 + i * 0.80; R.push([Math.cos(a) * r, Math.sin(a) * r]); }
     R.forEach(([x, z], i) => {
-      if (i % 4 === 0) box(gltf.barrier, x, z, i * 0.7, 2.3);
-      else if (i % 4 === 1) box(i % 8 === 1 ? gltf.crate : gltf.crateOld, x, z, i * 0.9, 1.28);
-      else if (i % 4 === 2) box(cont[i % 3], x, z, i * 0.6, CL);
-      else box(i % 8 === 3 ? gltf.barrel : gltf.barrel3, x, z, 0, 0.64);
+      if (i % 3 === 0) box(cont[i % 3], x, z, i * 0.6, CL);
+      else if (i % 5 === 1) box(i % 2 ? gltf.crate : gltf.crateOld, x, z, i * 0.9, 1.28);
+      else if (i % 2 === 0) box(i % 4 === 0 ? gltf.barrel : gltf.barrel3, x, z, 0, 0.64);
+      else box(gltf.sandbag, x, z, i * 0.4, 1.7);
     });
-    run(gltf.fortWall, -27, -30, 27, -30, 7, 0, 8.3);
-    run(gltf.fortWall, -27, 30, 27, 30, 7, Math.PI, 8.3);
-    run(gltf.fortWall, -30, -22, -30, 22, 6, Math.PI / 2, 8.3);
-    run(gltf.fortWall, 30, -22, 30, 22, 6, -Math.PI / 2, 8.3);
-    for (let i = 0; i < 4; i++) box(gltf.pipes, -14 + i * 9, 20, 0.4, 5.4);
-    for (const [x, z] of [[-18, 8], [18, -8], [0, 26], [0, -26]]) box(gltf.lamp, x, z, 0, 5.4);
-    scatter(34, [-26, 26], [-27, 27], [[0, 30, 5]]);
-    run(gltf.sandbag, -8, 12, 8, 12, 7, 0, 1.7);
-    // the middle of the courtyard is a stall block, not empty ground: from spawn the
-    // eye has to land on cover at every distance
+    run(gltf.fortWall, -27, -30, 27, -30, 5, 0, 8.3);
+    run(gltf.fortWall, -27, 30, 27, 30, 5, Math.PI, 8.3);
+    run(gltf.fortWall, -30, -12, -30, 12, 3, Math.PI / 2, 8.3);
+    run(gltf.fortWall, 30, -12, 30, 12, 3, -Math.PI / 2, 8.3);
     box(cont[0], 0, 0, 0.3, CL);
     box(cont[1], 2.4, 3.4, 1.5, CL);
     box(cont[2], -3.6, 1.2, -0.6, CL);
-    for (let i = 0; i < 8; i++) {
-      const a = i * 0.78;
-      box(i % 3 === 0 ? gltf.barrel : (i % 3 === 1 ? gltf.crate : gltf.crateOld), Math.cos(a) * 2.6, Math.sin(a) * 2.6, a, i % 3 === 1 ? 1.25 : 0.64);
-    }
-    for (let i = 0; i < 6; i++) box(i % 2 ? gltf.jerrycan : gltf.ammoBox, -6 + i * 2.4, -5.5 + (i % 3) * 1.6, i * 0.5, 0.58);
+    for (let i = 0; i < 8; i++) { const a = i * 0.78; box(i % 2 ? gltf.barrel : gltf.sandbag, Math.cos(a) * 2.6, Math.sin(a) * 2.6, a, i % 2 ? 0.64 : 1.7); }
+    for (const [x, z] of [[-18, 8], [18, -8], [0, 26]]) box(gltf.lamp, x, z, 0, 5.4);
+    scatter(24, [-26, 26], [-27, 27], [[0, 30, 5]]);
   } else if (id === 'port') {
-    // five long rows of containers along X with wide vehicle lanes, fences and cargo at the ends
-    for (let row = 0; row < 5; row++) {
-      const z = -26 + row * 13;
-      for (let i = -5; i <= 5; i++) {
-        if (row === 2 && Math.abs(i) < 2) continue;                 // a gap to drive through
+    for (let row = 0; row < 4; row++) {
+      const z = -24 + row * 16;
+      for (let i = -4; i <= 3; i++) {
+        if (row === 1 && Math.abs(i) < 2) continue;                 // a gap to drive through
         box(cont[(row * 2 + i + 10) % 3], i * CL, z, 0, CL);
-        if (row % 2 === 0) box(cont[(row + i + 11) % 3], i * CL, z, 0, CL, 2.6);
+        if (!low && row % 2 === 0 && i > -2) box(cont[(row + i + 11) % 3], i * CL, z, 0, CL, 2.6);
       }
     }
-    run(gltf.chainlink, -32, -32, 32, -32, 8, 0, 8);
-    run(gltf.chainlink, -32, 32, 32, 32, 8, 0, 8);
-    for (const [x, z] of [[-30, 7], [30, -7], [-30, -20], [30, 20], [-14, 0], [14, 0]]) box(gltf.pipes, x, z, Math.PI / 2, 6.2);
-    for (const [x, z] of [[-8, 0], [8, 0], [0, 20], [0, -20], [-24, 24], [24, -24]]) box(gltf.lamp, x, z, 0, 5.6);
-    run(gltf.barrier, -24, 24, 24, 24, 7, 0, 2.3);
-    run(gltf.barrier2, -24, -24, 24, -24, 7, Math.PI, 2.3);
-    scatter(30, [-31, 31], [-31, 31], [[0, 32, 6]]);
+    run(gltf.chainlink, -28, -32, 28, -32, 2, 0, 8);
+    run(gltf.chainlink, -28, 32, 28, 32, 2, 0, 8);
+    for (const [x, z] of [[-30, 7], [30, -7]]) box(gltf.pipes, x, z, Math.PI / 2, 6.2);
+    for (const [x, z] of [[-8, 0], [8, 0], [0, 20], [0, -20]]) box(gltf.lamp, x, z, 0, 5.6);
+    run(gltf.sandbag, -24, 24, 24, 24, 10, 0, 1.7);
+    run(gltf.barrier2, -24, -24, 24, -24, 5, Math.PI, 2.3);
+    scatter(34, [-31, 31], [-31, 31], [[0, 32, 6]]);
   } else if (id === 'fort') {
-    // a walled compound with two gates, sandbag nests in the corners, cargo inside
-    run(gltf.fortWall, -33, -31, 33, -31, 8, 0, 8.4);
-    run(gltf.fortWall, -33, 31, 33, 31, 8, Math.PI, 8.4);
-    run(gltf.fortWall, -31, -22, -31, 22, 6, Math.PI / 2, 8.4);
-    run(gltf.fortWall, 31, -22, 31, 22, 6, -Math.PI / 2, 8.4);
+    run(gltf.fortWall, -33, -31, 33, -31, 5, 0, 8.4);
+    run(gltf.fortWall, -33, 31, 33, 31, 5, Math.PI, 8.4);
+    run(gltf.fortWall, -31, -14, -31, 14, 3, Math.PI / 2, 8.4);
+    run(gltf.fortWall, 31, -14, 31, 14, 3, -Math.PI / 2, 8.4);
     for (const [x, z] of [[-20, -18], [20, -18], [-20, 18], [20, 18]]) {
-      for (let i = -2; i <= 2; i++) box(i % 2 ? gltf.sandbag : gltf.barrier2, x + i * 2.5, z + (i % 2 ? 1.2 : -1.2), 0, i % 2 ? 1.8 : 2.2);
+      for (let i = -2; i <= 2; i++) box(gltf.sandbag, x + i * 2.5, z + (i % 2 ? 1.2 : -1.2), 0, 1.8);
       for (let i = -1; i <= 1; i++) box(gltf.sandbag, x + i * 2.4, z + 3.4, 0, 1.8);
     }
-    for (let i = 0; i < 6; i++) box(cont[i % 3], -15 + i * 6.1, 0, i * 0.35, CL);
-    for (let i = 0; i < 3; i++) box(cont[i % 3], -12 + i * 12, -8, Math.PI / 2, CL);
-    for (const [x, z] of [[-24, 0], [24, 0], [0, -24], [0, 24], [-12, 12], [12, -12]]) box(gltf.lamp, x, z, 0, 5.4);
-    scatter(30, [-28, 28], [-28, 28], [[0, 30, 6]]);
+    for (let i = 0; i < 8; i++) box(cont[i % 3], -14 + i * 4.2, 0, i * 0.35, CL);
+    for (const [x, z] of [[-24, 0], [24, 0], [0, -24], [0, 24]]) box(gltf.lamp, x, z, 0, 5.4);
+    scatter(26, [-28, 28], [-28, 28], [[0, 30, 6]]);
     run(gltf.jerrycan, -6, 14, 6, 14, 5, 0.4, 0.55);
   }
 
-  for (const m of statics) {
-    if (m.geometry && !m.geometry.boundsTree) {
-      try { m.geometry.computeBoundsTree(); } catch (e) { /* non-indexed fallback */ }
-    }
-  }
   // Pick the spawn by looking through it: stand clear of every prop, then choose the
   // facing that sees the most cover down a lane (a clear point facing empty ground is
   // exactly what made these maps read as plains).
