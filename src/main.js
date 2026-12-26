@@ -40,10 +40,10 @@ const remotes = new Map();   // peerId -> {group, mixer, pos, ry, hp, name}
 // ------------------------------------------------------------------ boot
 async function boot() {
   const Q = new URLSearchParams(location.search);
+  const mobile = matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
   renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Q.has('capture') || mobile ? 1 : Math.min(devicePixelRatio || 1, 1.5));
   renderer.setSize(innerWidth, innerHeight);
-  const mobile = matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
   renderer.shadowMap.enabled = !Q.has('capture') && !mobile;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
