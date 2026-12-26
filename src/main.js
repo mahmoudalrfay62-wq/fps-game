@@ -95,6 +95,10 @@ async function boot() {
     holdFlash: true,
     tick: (n = 1, dt = 1 / 60) => { for (let i = 0; i < n; i++) simulate(dt); return state.frames; },
     draw: () => { renderer.autoClear = true; renderer.render(scene, camera); renderer.autoClear = false; renderer.clearDepth(); renderer.render(weaponScene, weaponCam); renderer.autoClear = true; },
+    host: () => hostRoom(),
+    join: c => joinRoom(c),
+    get net() { return net; },
+    remotes: () => remotes.size,
     info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, frames: state.frames }),
     dbg: () => ({ mouseDown, phase: state.phase, reloading: state.reloading, ammo: state.ammo, alive: state.alive, lastShot }) };
   const q = new URLSearchParams(location.search);
