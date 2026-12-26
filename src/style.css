@@ -116,3 +116,12 @@ button{font-family:'Cairo';cursor:pointer;border:none;border-radius:3px;font-wei
 .loadBarWrap{height:3px;background:rgba(255,255,255,.12);overflow:hidden}
 #loadBar{display:block;height:100%;width:0%;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width .2s}
 #loadTxt{margin-top:10px;font-size:12px;color:var(--dim);font-family:'Rajdhani';letter-spacing:1px}
+
+/* ---------------- rotate to landscape ---------------- */
+#rotate{position:fixed;inset:0;z-index:70;display:flex;flex-direction:column;align-items:center;
+  justify-content:center;gap:14px;background:radial-gradient(ellipse at 50% 40%,#141a22,#05070a 70%);
+  color:var(--ink);text-align:center;padding:24px}
+#rotate img{width:64px;height:64px;opacity:.9;animation:rot 2.4s ease-in-out infinite}
+#rotate .rt{font-family:'Cairo';font-weight:700;font-size:24px}
+#rotate .rs{font-size:13px;color:var(--dim)}
+@keyframes rot{0%,45%{transform:rotate(0)}55%,100%{transform:rotate(90deg)}}

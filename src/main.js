@@ -83,6 +83,9 @@ async function boot() {
   console.log('boot: rooms called');
   clock = new THREE.Clock();
   addEventListener('resize', onResize);
+  addEventListener('orientationchange', () => setTimeout(onResize, 120));
+  checkOrientation();
+  try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {}); } catch (e) {}
   requestAnimationFrame(loop);
 
   // --- headless / screenshot hooks (no effect for normal play)
@@ -111,10 +114,17 @@ async function boot() {
   }
 }
 
+function checkOrientation() {
+  const portrait = innerHeight > innerWidth * 1.05;
+  const el = $('rotate');
+  if (el) el.classList.toggle('hidden', !portrait);
+}
+
 function onResize() {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   if (weaponCam) { weaponCam.aspect = innerWidth / innerHeight; weaponCam.updateProjectionMatrix(); }
+  checkOrientation();
   renderer.setSize(innerWidth, innerHeight);
 }
 

@@ -130,7 +130,7 @@ function ground(size, tex) {
   overlay.rotation.x = -Math.PI / 2;
   overlay.rotation.z = 1.1;
   overlay.position.y = 0.012;
-  overlay.receiveShadow = false;
+  overlay.receiveShadow = true;
   mesh.add(overlay);
   return mesh;
 }
