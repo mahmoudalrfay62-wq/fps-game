@@ -62,8 +62,13 @@ export class Net {
       ws.onopen = () => { opened = true; res(); };
       ws.onerror = () => { if (!opened) rej(new Error('ws failed')); };
       ws.onclose = () => { this.emit('closed'); clearInterval(this.beat); };
-      ws.onmessage = ev => {
-        let m; try { m = JSON.parse(ev.data); } catch { return; }
+      ws.onmessage = ev => this.handle(ev.data);
+    });
+  }
+
+  /** one parser for both transports: the room websocket and a LAN data channel */
+  handle(data) {
+        let m; try { m = JSON.parse(data); } catch { return; }
         if (m.t === 'welcome') {
           this.me = m.you;
           this.players.clear();
@@ -96,8 +101,6 @@ export class Net {
         } else if (m.t === 'start') {
           this.emit('start', m);
         }
-      };
-    });
   }
 
   sendPos(x, y, z, ry) {

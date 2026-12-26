@@ -7,7 +7,7 @@ const NAMES = ['أحمد', 'كريم', 'سمير', 'طارق', 'يوسف', 'حس
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 // the rifle a bot carries in its right hand (tunable from the URL while building)
 const _P = new URLSearchParams(location.search);
-const GUN_ROT = (_P.get('gunrot') || '0.10,-0.55,0.14').split(',').map(Number);
+const GUN_ROT = (_P.get('gunrot') || '0.10,2.59,0.14').split(',').map(Number);
 const GUN_POS = (_P.get('gunpos') || '-0.21,1.09,0.24').split(',').map(Number);
 const GUN_LEN = Number(_P.get('gunlen') || 0.68);
 const rayDown = new THREE.Vector3(0, -1, 0);

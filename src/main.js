@@ -4,6 +4,7 @@ import { loadAssets, buildWorld, SPAWNS } from './world.js';
 import { Bots } from './bots.js';
 import { Sfx } from './sfx.js';
 import { Net } from './net.js';
+import { Lan } from './rtc.js';
 import { clone as skelClone } from 'three/addons/utils/SkeletonUtils.js';
 
 const $ = id => document.getElementById(id);
@@ -45,6 +46,7 @@ const colliders = [];
 const ray = new THREE.Raycaster();
 const downRay = new THREE.Raycaster();
 downRay.far = 6;
+let aimHeld = false;
 let mouseDown = false, lastShot = 0, recoil = 0, recoilKick = 0, spread = 0, bobT = 0, shake = 0;
 let pointerLocked = false;
 let net = null;
@@ -116,6 +118,8 @@ async function boot() {
   addEventListener('resize', layout);
   addEventListener('orientationchange', () => setTimeout(layout, 120));
   try { if (screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener('change', () => setTimeout(layout, 150)); } catch (e) {}
+  wireSettings();
+  wireLan();
   layout();
   requestAnimationFrame(loop);
 
@@ -133,6 +137,15 @@ async function boot() {
     tick: (n = 1, dt = 1 / 60) => { for (let i = 0; i < n; i++) simulate(dt); return state.frames; },
     draw: () => { renderer.autoClear = true; renderer.render(scene, camera); renderer.autoClear = false; renderer.clearDepth(); renderer.render(weaponScene, weaponCam); renderer.autoClear = true; },
     host: () => hostRoom(),
+    lanHost: () => lanHost(),
+    lanJoin: () => lanJoin(),
+    lanGo: () => lanGo(),
+    lanCode: () => ($('lanCode') ? $('lanCode').value : ''),
+    lanSet: c => { const e = $('lanCode'); if (e) e.value = c; },
+    lanStat: () => ($('lanStat') ? $('lanStat').textContent : ''),
+    lanObj: () => lan,
+    netObj: () => net,
+    feed: t => feed(t),
     join: c => joinRoom(c),
     get net() { return net; },
     remotes: () => remotes.size,
@@ -162,12 +175,212 @@ async function boot() {
   }
 }
 
+// ---------------------------------------------------------------- on-screen button layout
+const BTN_IDS = ['btnFire', 'btnAim', 'btnReload', 'btnCrouch', 'btnProne', 'btnWeapon'];
+const BTN_LABEL = { btnFire: 'ضرب', btnAim: 'سكوب', btnReload: 'تعبئة', btnCrouch: 'توطي', btnProne: 'نوم', btnWeapon: 'سلاح' };
+let btnCfg = null, btnDefaults = null, selBtn = 'btnFire';
+
+const appBox = () => ({ w: $('app').clientWidth || innerWidth, h: $('app').clientHeight || innerHeight });
+
+/** where the buttons sit out of the box, in % of the play area, read from the CSS once */
+function readDefaults() {
+  if (btnDefaults && Object.keys(btnDefaults).length === BTN_IDS.length) return btnDefaults;
+  const { w, h } = appBox(), next = {};
+  BTN_IDS.forEach(id => {
+    const el = $(id); if (!el) return;
+    const sz = el.offsetWidth;
+    if (!sz) return;                       // hidden on desktop: read them the first time they show
+    next[id] = { x: (el.offsetLeft + sz / 2) / w * 100, y: (el.offsetTop + sz / 2) / h * 100, s: sz };
+  });
+  if (Object.keys(next).length === BTN_IDS.length) btnDefaults = next;
+  return next;
+}
+
+function loadBtnCfg() {
+  if (btnCfg) return btnCfg;
+  try { btnCfg = JSON.parse(localStorage.getItem('fpsBtnCfg') || 'null') || {}; } catch (e) { btnCfg = {}; }
+  return btnCfg;
+}
+
+function applyBtnCfg() {
+  if (!document.body.classList.contains('touch')) return;
+  const cfg = loadBtnCfg(), def = readDefaults(), { w, h } = appBox();
+  BTN_IDS.forEach(id => {
+    const el = $(id); if (!el) return;
+    const c = cfg[id] || def[id]; if (!c) return;
+    el.style.right = 'auto'; el.style.bottom = 'auto';
+    el.style.left = (c.x / 100 * w - c.s / 2) + 'px';
+    el.style.top = (c.y / 100 * h - c.s / 2) + 'px';
+    el.style.width = c.s + 'px'; el.style.height = c.s + 'px';
+  });
+}
+
+function syncSettings() {
+  const cfg = loadBtnCfg(), def = readDefaults();
+  const c = cfg[selBtn] || def[selBtn] || { x: 50, y: 50, s: 60 };
+  $('setSize').value = c.s; $('setSizeV').textContent = Math.round(c.s) + 'px';
+  $('setX').value = c.x; $('setXV').textContent = Math.round(c.x) + '%';
+  $('setY').value = c.y; $('setYV').textContent = Math.round(c.y) + '%';
+  [...$('setList').children].forEach(b => b.classList.toggle('on', b.dataset.id === selBtn));
+}
+
+function saveSettings(k, v) {
+  const cfg = loadBtnCfg(), def = readDefaults();
+  const c = Object.assign({}, cfg[selBtn] || def[selBtn]);
+  c[k] = v; cfg[selBtn] = c;
+  try { localStorage.setItem('fpsBtnCfg', JSON.stringify(cfg)); } catch (e) {}
+  applyBtnCfg(); syncSettings();
+}
+
+function openSettings() {
+  const list = $('setList'); list.innerHTML = '';
+  BTN_IDS.forEach(id => {
+    const b = document.createElement('button');
+    b.className = 'setChip'; b.dataset.id = id; b.textContent = BTN_LABEL[id];
+    b.onclick = () => { selBtn = id; syncSettings(); };
+    list.appendChild(b);
+  });
+  syncSettings();
+  $('settings').classList.remove('hidden');
+}
+function closeSettings() { $('settings').classList.add('hidden'); }
+
+function wireSettings() {
+  applyBtnCfg();
+  $('setSize').oninput = e => saveSettings('s', Number(e.target.value));
+  $('setX').oninput = e => saveSettings('x', Number(e.target.value));
+  $('setY').oninput = e => saveSettings('y', Number(e.target.value));
+  $('setReset').onclick = () => {
+    const cfg = loadBtnCfg(); delete cfg[selBtn];
+    try { localStorage.setItem('fpsBtnCfg', JSON.stringify(cfg)); } catch (e) {}
+    applyBtnCfg(); syncSettings();
+  };
+  $('setDone').onclick = closeSettings;
+  $('setClose').onclick = closeSettings;
+}
+
+
+// ---------------------------------------------------------------- LAN: hotspot, no internet
+let lan = null, lanRole = null, lanStep = null;
+
+const lanStat = t => { const e = $('lanStat'); if (e) e.textContent = t || ''; };
+const lanShow = (step, code, editable) => {
+  $('lanBox').classList.remove('hidden');
+  $('lanStep').textContent = step;
+  const c = $('lanCode');
+  c.value = code || '';
+  c.readOnly = !editable;
+  if (code) { c.focus(); c.select(); }
+  else if (editable) c.focus();
+};
+
+/** put the LAN connection behind the same interface the room socket has */
+function lanBind() {
+  const dc = lan.dc;
+  const shim = {
+    readyState: 1,
+    send: str => { try { dc.send(str); } catch (e) {} },
+    close: () => { try { dc.close(); } catch (e) {} },
+  };
+  const net2 = net || (net = new Net());
+  if (!net.__hooked) hookNet();
+  net.ws = shim;
+  net.name = lanRole === 'host' ? 'صاحب الهوت سبوت' : 'لاعب';
+  net.me = { id: lanRole === 'host' ? 'h1' : 'j1', name: net.name };
+  net.players.clear();
+  net.players.set(net.me.id, { id: net.me.id, name: net.name });
+  dc.onmessage = ev => {
+    let m; try { m = JSON.parse(ev.data); } catch { return; }
+    if (lanRole === 'host' && m.t === 'hello') {
+      net.players.set('j1', { id: 'j1', name: m.name || 'لاعب' });
+      const all = [...net.players.values()];
+      shim.send(JSON.stringify({ t: 'welcome', you: { id: 'j1', name: m.name || 'لاعب' }, players: all }));
+      net.handle(JSON.stringify({ t: 'welcome', you: net.me, players: all }));
+    } else {
+      if (m.t === 'pos' && !m.id) m.id = lanRole === 'host' ? 'j1' : 'h1';
+      net.handle(JSON.stringify(m));
+    }
+  };
+  dc.onclose = () => lanStat('انقطع الاتصال');
+  // the host's own welcome, so both sides have a roster
+  net.handle(JSON.stringify({ t: 'welcome', you: net.me, players: [...net.players.values()] }));
+  if (lanRole === 'guest') shim.send(JSON.stringify({ t: 'hello', name: net.name }));
+}
+
+async function lanWaitOpen() {
+  try {
+    lanStat('بفتح الاتصال…');
+    await lan.open();
+    lanBind();
+    lanStat('متصل — الغرفة جاهزة');
+    $('lanBox').classList.add('hidden');
+    startMatch('solo');
+    feed('متصلين على نفس الشبكة — يلا نلعب');
+  } catch (e) {
+    lanStat('الاتصال ما فتحش. جرّب تاني واتأكد إن التليفونين على نفس الهوت سبوت.');
+  }
+}
+
+async function lanHost() {
+  lan = new Lan(); lanRole = 'host'; lanStep = 'host-offer';
+  lanStat('بجهز الكود…');
+  try {
+    const code = await lan.offer();
+    lanStep = 'host-wait-answer';
+    lanShow('١) الكود ده ابعته للتليفون التاني (انسخه وابعته في تليجرام أو واتساب). ٢) لما يرجعلك كود الرد، الصقه هنا واضغط «تم الاتصال».', code, false);
+    lanStat('مستني كود الرد');
+  } catch (e) { lanStat('مش قادر أجهز الاتصال'); }
+}
+
+async function lanJoin() {
+  lan = new Lan(); lanRole = 'guest'; lanStep = 'guest-input';
+  lanShow('الصق كود الاستضافة اللي جالك من التليفون الأول هنا، وبعدين اضغط «كمّل».', '', true);
+  lanStat('مستني كود الاستضافة');
+}
+
+async function lanGo() {
+  const val = ($('lanCode').value || '').trim();
+  try {
+    if (lanStep === 'guest-input') {
+      if (val.length < 40) { lanStat('الكود ناقص'); return; }
+      lanStat('بجهز كود الرد…');
+      const ans = await lan.answer(val);
+      lanStep = 'guest-wait-open';
+      lanShow('ابعت الكود ده تاني للتليفون الأول (انسخه وابعته). أول ما يوصله ويتصل، اللعبة هتبدأ لوحدها.', ans, false);
+      lanStat('مستني التليفون الأول يكمّل');
+      lanWaitOpen();
+    } else if (lanStep === 'host-wait-answer') {
+      if (val.length < 40) { lanStat('الصق كود الرد في الخانة الأول'); return; }
+      lanStat('بكمّل الاتصال…');
+      await lan.accept(val);
+      lanWaitOpen();
+    }
+  } catch (e) {
+    lanStat('الكود مش مفهوم. اتأكد إنك ناسخه كله.');
+  }
+}
+
+function wireLan() {
+  const h = $('btnLanHost'), j = $('btnLanJoin');
+  if (h) h.onclick = () => lanHost();
+  if (j) j.onclick = () => lanJoin();
+  const c = $('lanCopy'), g = $('lanGo'), x = $('lanCancel');
+  if (c) c.onclick = async () => {
+    const v = $('lanCode').value;
+    try { await navigator.clipboard.writeText(v); lanStat('اتنسخ — ابعته للتليفون التاني'); }
+    catch (e) { $('lanCode').select(); lanStat('اضغط نسخ من لوحة المفاتيح'); }
+  };
+  if (g) g.onclick = () => lanGo();
+  if (x) x.onclick = () => { $('lanBox').classList.add('hidden'); lanStat(''); if (lan) lan.close(); };
+}
+
 function layout() {
   const vp = viewport();
   document.documentElement.classList.toggle('rot', vp.rot);
   if (renderer) renderer.setSize(vp.w, vp.h);
   if (camera) { camera.aspect = vp.w / vp.h; camera.updateProjectionMatrix(); }
   if (weaponCam) { weaponCam.aspect = vp.w / vp.h; weaponCam.updateProjectionMatrix(); }
+  try { if (btnDefaults) applyBtnCfg(); } catch (e) {}
 }
 
 // Take the orientation over on a phone: fullscreen, then lock landscape. Every step is
@@ -236,7 +449,7 @@ function buildWeapon() {
     holder.add(gun);
     holder.position.set(w.pos[0], w.pos[1], w.pos[2]);
     const r = w.rot || [0, 0, 0];
-    holder.rotation.set(0.025 + r[0], Math.PI - 0.085 + r[1], 0.02 + r[2]);   // barrel toward -Z
+    holder.rotation.set(0.025 + r[0], -0.085 + r[1], 0.02 + r[2]);   // barrel toward -Z (models are authored barrel-first on -Z)
     holder.visible = i === 0;
     weaponRig.add(holder);
     holders.push(holder);
@@ -264,7 +477,7 @@ function applyWeaponBase(i) {
   weaponRig.userData.holder = h;
   weaponRig.userData.base = new THREE.Vector3(w.pos[0], w.pos[1], w.pos[2]);
   const r = w.rot || [0, 0, 0];
-  weaponRig.userData.baseRot = new THREE.Euler(0.025 + r[0], Math.PI - 0.085 + r[1], 0.02 + r[2]);
+  weaponRig.userData.baseRot = new THREE.Euler(0.025 + r[0], -0.085 + r[1], 0.02 + r[2]);
   if (muzzle) muzzle.position.set(w.pos[0] + 0.004, w.pos[1] + 0.035, w.pos[2] - w.len * 0.62);
   const fl = weaponRig.userData.flashLight;
   if (fl && muzzle) fl.position.copy(muzzle.position);
@@ -393,6 +606,17 @@ function wireTouch() {
   canvas.addEventListener('pointerdown', e => {
     if (e.pointerType === 'mouse' || state.phase !== 'play') return;
     const g = toGame(e.clientX, e.clientY);
+    const fh = fireHit(e);
+    if (fh) {
+      firePtr = e.pointerId; fireMode = fh;
+      mouseDown = true; if (fh === 'aim') aimHeld = true;
+      const el = $(fh === 'aim' ? 'btnAim' : 'btnFire');
+      if (el) el.classList.add('on');
+      tLook.id = e.pointerId; tLook.lx = e.clientX; tLook.ly = e.clientY;
+      try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+      e.preventDefault();
+      return;
+    }
     if (g.x < g.w * 0.46) {                       // left thumb zone: movement stick
       tMove.id = e.pointerId; tMove.ox = g.x; tMove.oy = g.y; tMove.x = 0; tMove.y = 0;
       base.style.left = (g.x - 66) + 'px'; base.style.top = (g.y - 66) + 'px';
@@ -426,6 +650,7 @@ function wireTouch() {
   }, { passive: false });
 
   const endLook = e => {
+    if (e.pointerId === firePtr) fireUp();
     if (e.pointerId === tMove.id) { tMove.id = null; tMove.x = 0; tMove.y = 0; stickHome(); }
     if (e.pointerId === tLook.id) tLook.id = null;
   };
@@ -463,11 +688,50 @@ function wireTouch() {
       fn();
     }, { passive: false });
   };
-  hold($('btnFire'), () => { mouseDown = true; }, () => { mouseDown = false; });
+  // fire buttons: holding one also feeds the look drag, so the same thumb can spin while firing
+  const lookFrom = el => {
+    let pid = null, lx = 0, ly = 0;
+    el.addEventListener('pointerdown', e => { pid = e.pointerId; lx = e.clientX; ly = e.clientY; }, true);
+    // listen on the window: a captured pointer still bubbles there, and some browsers retarget the moves
+    addEventListener('pointermove', e => {
+      if (pid === null || e.pointerId !== pid) return;
+      const vp = viewport();
+      const dsx = e.clientX - lx, dsy = e.clientY - ly;
+      lx = e.clientX; ly = e.clientY;
+      const dgx = vp.rot ? dsy : dsx, dgy = vp.rot ? -dsx : dsy;
+      const s2 = 0.0032;
+      player.yaw -= dgx * s2;
+      player.pitch = clamp(player.pitch - dgy * s2, -1.45, 1.45);
+      e.preventDefault();
+    }, { passive: false });
+    const stop = e => { if (pid !== null && e.pointerId === pid) pid = null; };
+    addEventListener('pointerup', stop);
+    addEventListener('pointercancel', stop);
+  };
+  // The two fire buttons are drawn but do not take pointer events: the canvas owns every touch, so a
+  // thumb that lands on fire is also a look thumb and can drag to spin while it keeps firing.
+  let firePtr = null, fireMode = null;
+  const fireHit = e => {
+    const inR = r => e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+    const a = $('btnAim'), b = $('btnFire');
+    if (a && inR(a.getBoundingClientRect())) return 'aim';
+    if (b && inR(b.getBoundingClientRect())) return 'fire';
+    return null;
+  };
+  const fireUp = () => {
+    if (firePtr === null) return;
+    const el = $(fireMode === 'aim' ? 'btnAim' : 'btnFire');
+    if (el) el.classList.remove('on');
+    firePtr = null; fireMode = null;
+    mouseDown = false; aimHeld = false;
+  };
+  addEventListener('pointerup', fireUp);
+  addEventListener('pointercancel', fireUp);
   hold($('btnReload'), () => reload(), () => {});
   tap($('btnCrouch'), () => setStance('crouch'));
   tap($('btnProne'), () => setStance('prone'));
   tap($('btnWeapon'), () => switchWeapon((state.weapon + 1) % WEAPONS.length));
+  tap($('btnGear'), () => openSettings());
 }
 
 // ------------------------------------------------------------------ input
@@ -491,8 +755,10 @@ function wireUI() {
     if (isTouch || state.phase !== 'play') return;
     if (!pointerLocked && !isTouch) { canvas.requestPointerLock && canvas.requestPointerLock(); return; }
     if (e.button === 0) mouseDown = true;
+    if (e.button === 2) aimHeld = true;
   });
-  addEventListener('mouseup', e => { if (e.button === 0) mouseDown = false; });
+  addEventListener('contextmenu', e => { if (state.phase === 'play') e.preventDefault(); });
+  addEventListener('mouseup', e => { if (e.button === 0) mouseDown = false; if (e.button === 2) aimHeld = false; });
   addEventListener('mousemove', e => {
     if (!pointerLocked || state.phase !== 'play') return;
     const s = 0.0022;
@@ -562,7 +828,7 @@ function shoot(now) {
   recoilKick = w.kick;
   shake = Math.min(shake + 0.65 * w.kick, 1.6 * w.kick);
   recoil = Math.min(recoil + w.recoil, 6.5);
-  spread = Math.min(spread + w.spread, 0.03);
+  spread = Math.min(spread + w.spread * (aimHeld ? 0.30 : 1), 0.03);
   muzzle.material.opacity = 1;
   muzzle.material.rotation = Math.random() * 6.28;
   muzzle.scale.setScalar(0.11 + Math.random() * 0.05);
@@ -793,7 +1059,7 @@ function movePlayer(dt) {
   const shX = (Math.random() - 0.5) * shake * 0.028;
   const shY = (Math.random() - 0.5) * shake * 0.028;
 
-  const fovTarget = 74 + (p.sprinting && moving ? 4.5 : 0);
+  const fovTarget = aimHeld ? 30 : 74 + (p.sprinting && moving ? 4.5 : 0);
   if (Math.abs(camera.fov - fovTarget) > 0.05) {
     camera.fov += (fovTarget - camera.fov) * Math.min(1, dt * 7);
     camera.updateProjectionMatrix();
@@ -837,6 +1103,21 @@ function updateWeapon(dt) {
     br.y + ud.swayY * 2.4 + swing * 1.3,
     br.z + wbx * 1.6 + ud.swayX * 1.2 + swing * 2.4
   );
+  // aim down the sights: bring the weapon to the middle and shrink the sway to nothing
+  const ud2 = weaponRig.userData;
+  ud2.aimAmt = (ud2.aimAmt || 0) + ((aimHeld ? 1 : 0) - (ud2.aimAmt || 0)) * Math.min(1, dt * 13);
+  const aa = ud2.aimAmt;
+  if (aa > 0.001) {
+    const ax = 0.0, ay = -0.128, az = base.z + 0.10;
+    h.position.x += (ax - h.position.x) * aa;
+    h.position.y += (ay - h.position.y) * aa;
+    h.position.z += (az - h.position.z) * aa;
+    h.rotation.x *= 1 - aa * 0.88;
+    h.rotation.y *= 1 - aa * 0.88;
+    h.rotation.z *= 1 - aa * 0.88;
+  }
+  const sc = $('scope');
+  if (sc) sc.classList.toggle('on', aimHeld && aa > 0.55 && state.phase === 'play');
   weaponRig.userData.flashLight.intensity *= 0.72;
   if (!window.__holdFlash) muzzle.material.opacity *= 0.55;
   if (muzzle.material.opacity < 0.02) muzzle.material.opacity = 0;

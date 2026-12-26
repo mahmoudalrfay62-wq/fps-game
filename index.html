@@ -43,11 +43,23 @@
   </div>
 
   <div id="reloadHint" class="hidden">إعادة تعبئة…</div>
+  <div id="scope"><div id="scopeRing"></div><img id="scopeRet" src="./assets/ui/crosshair/crosshair-036.png" alt=""></div>
+
+  <div id="settings" class="hidden">
+    <div class="setHead">إعدادات الزراير<button id="setClose">✕</button></div>
+    <div id="setList"></div>
+    <div class="setRow"><label>الحجم</label><input id="setSize" type="range" min="40" max="170" step="2"><span id="setSizeV">—</span></div>
+    <div class="setRow"><label>يمين/شمال</label><input id="setX" type="range" min="0" max="100" step="0.5"><span id="setXV">—</span></div>
+    <div class="setRow"><label>فوق/تحت</label><input id="setY" type="range" min="0" max="100" step="0.5"><span id="setYV">—</span></div>
+    <div class="setBtns"><button id="setReset">رجّع الأصلي</button><button id="setDone">تم</button></div>
+  </div>
 
   <!-- touch controls: shown only on touch devices -->
   <div id="touch">
     <div id="stickBase"><div id="stickKnob"></div></div>
     <button id="btnFire" class="tbtn">ضرب</button>
+    <button id="btnAim" class="tbtn">سكوب</button>
+    <button id="btnGear" class="tbtn gear">⚙</button>
     <button id="btnReload" class="tbtn small">تعبئة</button>
     <button id="btnCrouch" class="tbtn small">توطي</button>
     <button id="btnProne" class="tbtn small">نوم</button>
@@ -68,6 +80,19 @@
     </div>
     <div id="rooms"><div class="roomEmpty">بنحمّل…</div></div>
     <button id="btnHost" class="ghost">افتح غرفة جديدة</button>
+    <div class="roomsHead"><span>أو على نفس الشبكة بدون إنترنت (هوت سبوت)</span></div>
+    <button id="btnLanHost" class="ghost">استضافة على الهوت سبوت</button>
+    <button id="btnLanJoin" class="ghost">انضمام بكود</button>
+    <div id="lanBox" class="hidden">
+      <div id="lanStep" class="lanStep"></div>
+      <textarea id="lanCode" spellcheck="false" autocomplete="off"></textarea>
+      <div class="lanBtns">
+        <button id="lanCopy" class="mini">انسخ الكود</button>
+        <button id="lanGo" class="mini">كمّل</button>
+        <button id="lanCancel" class="mini">إلغاء</button>
+      </div>
+      <div id="lanStat" class="netstat"></div>
+    </div>
     <div class="controls">
       <div><b>WASD</b> حركة</div><div><b>Shift</b> جري</div><div><b>Space</b> نط</div>
       <div><b>C</b> انخفاض</div><div><b>R</b> تعبئة</div><div><b>1 / 2</b> تبديل سلاح</div>
