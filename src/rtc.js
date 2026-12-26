@@ -12,6 +12,10 @@ export class Lan {
   constructor() {
     this.pc = null; this.dc = null; this.role = null; this.state = 'idle';
     this._dcp = new Promise(res => { this._dcResolve = res; });
+    // voice: the audio track rides the same peer connection as the game data, so there is
+    // still no server anywhere. The m-line is created up front (sendrecv) and the real mic
+    // track is swapped in later with replaceTrack, which needs no renegotiation.
+    this.audioSender = null; this.remoteStream = null; this.onstream = null; this.micTrack = null;
   }
 
   _setDc(dc) { this.dc = dc; this._dcResolve(dc); }
@@ -19,9 +23,34 @@ export class Lan {
   _peer() {
     const pc = new RTCPeerConnection(RTC_CFG);
     pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') this.state = 'failed'; };
+    pc.ontrack = e => {
+      this.remoteStream = (e.streams && e.streams[0]) || new MediaStream([e.track]);
+      if (this.onstream) this.onstream(this.remoteStream);
+    };
     this.pc = pc;
     return pc;
   }
+
+  /** the audio sender on this connection, or null if the peer never offered audio */
+  _audioSender() {
+    if (this.audioSender) return this.audioSender;
+    if (!this.pc) return null;
+    const t = this.pc.getTransceivers().find(t => t.receiver && t.receiver.track && t.receiver.track.kind === 'audio');
+    if (t) { try { t.direction = 'sendrecv'; } catch (e) {} this.audioSender = t.sender; }
+    return this.audioSender;
+  }
+
+  /** put a microphone track on the connection (no renegotiation needed) */
+  async setMic(track) {
+    this.micTrack = track;
+    const s = this._audioSender();
+    if (!s) throw new Error('no-audio-line');
+    await s.replaceTrack(track);
+    if (track) track.enabled = true;
+    return true;
+  }
+
+  muteMic(off) { if (this.micTrack) this.micTrack.enabled = !off; }
 
   /** wait until the offer/answer carries every candidate it is going to get */
   _gathered(pc) {
@@ -38,6 +67,7 @@ export class Lan {
   async offer() {
     this.role = 'host';
     const pc = this._peer();
+    this.audioSender = pc.addTransceiver('audio', { direction: 'sendrecv' }).sender;
     this._setDc(pc.createDataChannel('fps', { ordered: true }));
     await pc.setLocalDescription(await pc.createOffer());
     await this._gathered(pc);
@@ -50,6 +80,7 @@ export class Lan {
     const pc = this._peer();
     pc.addEventListener('datachannel', e => this._setDc(e.channel));
     await pc.setRemoteDescription({ type: 'offer', sdp: dec(code) });
+    this._audioSender();          // the offer's audio line, ready for the guest's own mic
     await pc.setLocalDescription(await pc.createAnswer());
     await this._gathered(pc);
     this.state = 'answered';
@@ -74,5 +105,10 @@ export class Lan {
     });
   }
 
-  close() { try { this.dc && this.dc.close(); } catch (e) {} try { this.pc && this.pc.close(); } catch (e) {} }
+  close() {
+    try { this.micTrack && this.micTrack.stop(); } catch (e) {}
+    this.micTrack = null;
+    try { this.dc && this.dc.close(); } catch (e) {}
+    try { this.pc && this.pc.close(); } catch (e) {}
+  }
 }

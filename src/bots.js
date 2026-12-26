@@ -156,9 +156,16 @@ export class Bots {
     return best;
   }
 
-  damage(b, dmg, from) {
+  damage(b, dmg, from, w) {
     if (!b.alive) return false;
     b.hp -= dmg;
+    // how hard the hit lands decides how the body goes down: a sniper round throws the bot
+    // back and drops it, a burst from the SMG only staggers it
+    if (from && b.pos) {
+      const d = new THREE.Vector3().subVectors(b.pos, from); d.y = 0;
+      if (d.lengthSq() > 0.0001) d.normalize();
+      b.knock = { x: d.x, z: d.z, t: 0, power: Math.min(2.4, dmg / 42) };
+    }
     if (b.hp <= 0) {
       b.alive = false; b.hp = 0; b.state = 'dead'; b.deathT = 0;
       this.play(b, 'death');
@@ -201,6 +208,12 @@ export class Bots {
       this.poseCrouch(b, dt);
       if (!b.alive) {
         b.deathT += dt;
+        if (b.knock) {
+          b.knock.t += dt;
+          const k = Math.max(0, 1 - b.knock.t / 0.5) * b.knock.power;
+          b.mesh.position.x += b.knock.x * k * dt * 4.5;
+          b.mesh.position.z += b.knock.z * k * dt * 4.5;
+        }
         if (b.deathT > 3.4) {
           // respawn away from the player
           let sp = SPAWNS[0], bestD = -1;
@@ -211,7 +224,7 @@ export class Bots {
           b.pos.copy(sp).add(new THREE.Vector3((Math.random() - 0.5) * 4, 0, (Math.random() - 0.5) * 4));
           b.mesh.position.copy(b.pos);
           b.mesh.rotation.set(0, 0, 0);
-          b.hp = 100; b.alive = true; b.state = 'idle'; b.deathT = 0; b.cur = null;
+          b.hp = 100; b.alive = true; b.state = 'idle'; b.deathT = 0; b.cur = null; b.knock = null;
           this.play(b, 'idle');
         }
         continue;

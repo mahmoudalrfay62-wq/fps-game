@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>DUST — شوتر منظور أول</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23e8551a'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="./src/style.css">
 <script type="importmap">
 {"imports":{
@@ -33,7 +34,7 @@
   <div id="hitmarker"><img src="./assets/ui/crosshair/crosshair-036.png" alt=""></div>
 
   <div id="bottomLeft">
-    <div class="statRow"><span class="statLbl">صحة</span><span id="hpVal">100</span></div>
+    <div class="statRow"><span class="statLbl" id="statLbl">صحة</span><span id="hpVal">100</span></div>
     <div class="bar"><i id="hpBar"></i></div>
   </div>
 
@@ -43,6 +44,13 @@
   </div>
 
   <div id="reloadHint" class="hidden">إعادة تعبئة…</div>
+
+  <!-- voice chat: the same WebRTC connection that carries the game, so it works on a hotspot -->
+  <div id="micWrap" class="hidden">
+    <button id="btnMic" aria-label="مايك"><img class="bi" src="./assets/ui/btn/microphone.svg" alt=""></button>
+    <span id="micStat">المايك مقفول</span>
+  </div>
+  <audio id="peerAudio" autoplay playsinline></audio>
   <div id="scope"><div id="scopeRing"></div><img id="scopeRet" src="./assets/ui/crosshair/crosshair-036.png" alt=""></div>
 
   <div id="settings" class="hidden">
@@ -51,7 +59,7 @@
     <div class="setRow"><label>الحجم</label><input id="setSize" type="range" min="40" max="170" step="2"><span id="setSizeV">—</span></div>
     <div class="setRow"><label>يمين/شمال</label><input id="setX" type="range" min="0" max="100" step="0.5"><span id="setXV">—</span></div>
     <div class="setRow"><label>فوق/تحت</label><input id="setY" type="range" min="0" max="100" step="0.5"><span id="setYV">—</span></div>
-    <div class="setBtns"><button id="setReset">رجّع الأصلي</button><button id="setDone">تم</button></div>
+    <div class="setBtns"><button id="setExit">خروج للقائمة</button><button id="setReset">رجّع الأصلي</button><button id="setDone">تم</button></div>
   </div>
 
   <!-- touch controls: shown only on touch devices -->
@@ -74,6 +82,9 @@
     <h1>DUST<span>.</span></h1>
     <p class="tag">شوتر منظور أول — ساحة حاويات</p>
     <button id="btnSolo" class="big">العب لوحدك مع البوتات</button>
+    <button id="btnWar" class="big war">حرب دبابات — مصر × الأرجنتين</button>
+    <div class="roomsHead"><span>اختار الماب</span></div>
+    <div id="mapPick"></div>
     <div class="roomsHead">
       <span>أو ادخل غرفة مفتوحة مع صاحبك</span>
       <button id="btnRefresh" class="mini">تحديث</button>

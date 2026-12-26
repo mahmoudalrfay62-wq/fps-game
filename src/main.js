@@ -1,6 +1,7 @@
 // main.js — game loop, player, weapon, HUD wiring.
 import * as THREE from 'three';
-import { loadAssets, buildWorld, SPAWNS } from './world.js';
+import { loadAssets, buildWorld, buildWarWorld, buildMapWorld, MAPS, SPAWNS } from './world.js';
+import { War, TANK } from './tanks.js';
 import { Bots } from './bots.js';
 import { Sfx } from './sfx.js';
 import { Net } from './net.js';
@@ -19,10 +20,18 @@ const CFG = {
   reloadTime: 2.05, matchTime: 300, scoreToWin: 30,
 };
 
+// near/far/minMul: damage falls off between near and far metres, down to minMul of the base.
+// auto:false means one shot per press. zoom: scope field of view when aiming.
 const WEAPONS = [
-  { id:'mpx',    name:'MPX',    glb:'mpx',       len:0.47, pos:[0.175,-0.215,-0.54], dmg:26,  rpm:750, mag:30, reserve:150, reload:2.05, kick:1.00, spread:0.0042, recoil:0.9 },
-  { id:'p320',   name:'P320',   glb:'p320',      len:0.30, pos:[0.170,-0.215,-0.46], dmg:34,  rpm:430, mag:17, reserve:102, reload:1.55, kick:1.15, spread:0.0060, recoil:1.1, vs:0.62 },
-  { id:'prec',   name:'M4',     glb:'precision', len:0.62, pos:[0.168,-0.190,-0.52], dmg:40,  rpm:520, mag:20, reserve:120, reload:2.35, kick:1.25, spread:0.0035, recoil:1.2, vs:1.55 },
+  { id:'mpx',    name:'MPX',  glb:'mpx',       len:0.47, pos:[0.175,-0.215,-0.54], dmg:24, rpm:750, mag:30, reserve:150, reload:2.05, kick:1.00, spread:0.0042, recoil:0.9,
+    near:16, far:48, minMul:0.45, headMul:2.2, auto:true,  zoom:30, sfx:'smg' },
+  { id:'p320',   name:'P320', glb:'p320',      len:0.30, pos:[0.170,-0.215,-0.46], dmg:32, rpm:430, mag:17, reserve:102, reload:1.55, kick:1.15, spread:0.0060, recoil:1.1, vs:0.62,
+    near:12, far:40, minMul:0.50, headMul:2.6, auto:false, zoom:32, sfx:'pistol' },
+  { id:'prec',   name:'M4',   glb:'precision', len:0.62, pos:[0.168,-0.190,-0.52], dmg:34, rpm:520, mag:20, reserve:120, reload:2.35, kick:1.25, spread:0.0035, recoil:1.2, vs:1.55,
+    near:35, far:95, minMul:0.55, headMul:2.4, auto:true,  zoom:26, sfx:'rifle' },
+  // the sniper: one shot kills on a body hit, slow bolt, tiny spread, deep zoom
+  { id:'sniper', name:'AWM',  glb:'sniper',    len:0.60, pos:[0.165,-0.135,-0.52], rot:[0, -Math.PI/2, 0], dmg:135, rpm:46, mag:5, reserve:25, reload:3.10, kick:2.30, spread:0.0020, recoil:2.6, vs:1.0,
+    near:300, far:300, minMul:1.0, headMul:3.0, auto:false, zoom:13, sfx:'sniper' },
 ];
 const STANCE = {
   stand:  { eye: 1.68, speed: 5.4, sprint: 8.2 },
@@ -37,9 +46,16 @@ const state = {
   weapon: 0, stance: 'stand', raise: 0,
   kills: 0, deaths: 0, streak: 0, bestStreak: 0,
   online: null, paused: false,
+  mode: 'yard',            // 'yard' = on foot, 'war' = Egypt vs Argentina in tanks
+  map: 'yard',             // which of the MAPS is loaded
+  inTank: false,
 };
 
 let renderer, scene, camera, world, assets, bots, sfx;
+let LOWP = false;                 // weak-phone profile, decided once in boot
+let worldGroup = null;            // every map lives in its own group so a mode change can swap it
+let war = null;                   // the tank match (war mode only)
+let playerTank = null;
 let player, weaponRig, weaponScene, weaponCam, muzzle, tracerPool = [], clock;
 const keys = Object.create(null);
 const colliders = [];
@@ -48,6 +64,7 @@ const downRay = new THREE.Raycaster();
 downRay.far = 6;
 let aimHeld = false;
 let mouseDown = false, lastShot = 0, recoil = 0, recoilKick = 0, spread = 0, bobT = 0, shake = 0;
+let HANDS = null;   // first-person hands transform, tuned in buildHands
 let pointerLocked = false;
 let net = null;
 const remotes = new Map();   // peerId -> {group, mixer, pos, ry, hp, name}
@@ -92,9 +109,9 @@ async function boot() {
     $('loadTxt').textContent = `بنحمّل الأصول… ${pc}%`;
   });
   console.log('boot: assets ok');
-  world = buildWorld(scene, assets, renderer, { low: LOW });
+  LOWP = LOW;
+  loadWorld('yard');
   console.log('boot: world ok');
-  colliders.push(...world.statics);
 
   sfx = new Sfx();
   buildWeapon();
@@ -136,6 +153,32 @@ async function boot() {
   window.__game = { state, get player(){return player}, camera, scene, bots, renderer, startMatch, setPos,
     fire: (ms = 260) => { mouseDown = true; setTimeout(() => { mouseDown = false; }, ms); },
     end: w => endMatch(w),
+    war: () => startMatch('solo', false, 'war'),
+    map: (id) => startMatch('solo', false, id),
+    maps: () => MAPS.map(m => m.id),
+    worldInfo: () => ({ map: state.map, statics: colliders.length, groupKids: worldGroup ? worldGroup.children.length : 0, pos: player ? [+player.pos.x.toFixed(1), +player.pos.z.toFixed(1)] : null, yaw: player ? +player.yaw.toFixed(2) : null, spawn: world && world.spawn }),
+    tank: () => playerTank,
+    warState: () => war && { tanks: war.tanks.length, enemies: war.enemies.filter(t => t.alive).length, shells: war.shells.length, armour: playerTank && Math.round(playerTank.armour) },
+    boom: () => fireTank(),
+    unfreeze: () => { state.freeze = false; },
+    tankBox: () => {
+      const t = playerTank; if (!t) return null;
+      const b = new THREE.Box3().setFromObject(t.root);
+      const sz = b.getSize(new THREE.Vector3());
+      const ms = [];
+      t.root.traverse(n => { if (n.isMesh) { const g = new THREE.Box3().setFromObject(n); const s2 = g.getSize(new THREE.Vector3()); ms.push([n.name, !!n.isSkinnedMesh, +s2.x.toFixed(2), +s2.y.toFixed(2), +s2.z.toFixed(2), n.visible]); } });
+      return { groupPos: t.group.position.toArray().map(v => +v.toFixed(2)), size: [+sz.x.toFixed(2), +sz.y.toFixed(2), +sz.z.toFixed(2)], min: b.min.toArray().map(v => +v.toFixed(2)), max: b.max.toArray().map(v => +v.toFixed(2)), meshes: ms.slice(0, 10), rootScale: +t.root.scale.x.toFixed(4), rootPos: t.root.position.toArray().map(v => +v.toFixed(2)) };
+    },
+    tankCam: (dist = 16, up = 7, idx = -1) => {
+      const t = idx >= 0 && war ? war.enemies[idx] : playerTank; if (!t) return null;
+      camera.position.set(t.pos.x - Math.sin(t.yaw) * dist, t.pos.y + up, t.pos.z - Math.cos(t.yaw) * dist);
+      camera.lookAt(t.pos.x, t.pos.y + 1.6, t.pos.z);
+      camera.fov = 45; camera.updateProjectionMatrix();
+      state.freeze = true;
+      renderer.render(scene, camera);
+      return { pos: [t.pos.x, t.pos.z], armour: t.armour, enemies: war.enemies.map(e => ({ x: +e.pos.x.toFixed(1), z: +e.pos.z.toFixed(1), alive: e.alive, hp: e.armour })) };
+    },
+    drive: (thr, steer, n = 30) => { for (let i = 0; i < n; i++) { if (playerTank) playerTank.drive(1 / 60, thr, steer); } },
     hurt: d => onPlayerHit(d),
     reload: () => reload(),
     stance: s => setStance(s),
@@ -173,7 +216,19 @@ async function boot() {
       rx: camera.rotation.x, ry: camera.rotation.y, rz: camera.rotation.z, fov: camera.fov }),
     weaponPose: () => { const h = weaponRig.userData.holder;
       return { x: h.position.x, y: h.position.y, z: h.position.z, rx: h.rotation.x, ry: h.rotation.y, rz: h.rotation.z }; },
-    dbg: () => ({ mouseDown, phase: state.phase, reloading: state.reloading, ammo: state.ammo, alive: state.alive, lastShot }) };
+    dbg: () => ({ mouseDown, phase: state.phase, reloading: state.reloading, ammo: state.ammo, alive: state.alive, lastShot }),
+    mic: () => toggleMic(),
+    micState: () => ({ live: micLive, sender: !!(lan && lan.audioSender), track: !!(lan && lan.micTrack),
+      remote: !!(lan && lan.remoteStream),
+      remoteTracks: lan && lan.remoteStream ? lan.remoteStream.getAudioTracks().map(t => ({ enabled: t.enabled, muted: t.muted, state: t.readyState })) : [] }),
+    micUI: () => ({ wrap: !$('micWrap').classList.contains('hidden'), text: $('micStat').textContent, cls: $('btnMic').className }),
+    audioEl: () => { const a = $('peerAudio'); return a ? { has: !!a.srcObject, paused: a.paused, muted: a.muted, vol: a.volume } : null; },
+    exit: () => exitToMenu(),
+    setWeapon: i => switchWeapon(i),
+    hands: (s, px, py, pz, rx, ry, rz) => setHands(s, px, py, pz, rx, ry, rz),
+    fitHands: (gripZ = 0.10, guardZ = -0.20) => fitHands(gripZ, guardZ),
+    handsInfo: () => { const g = weaponRig && weaponRig.userData.hands; if (!g) return null;
+      const b = new THREE.Box3().setFromObject(g); return { pos: g.position.toArray(), rot: [g.rotation.x, g.rotation.y, g.rotation.z], s: g.scale.x, min: b.min.toArray(), max: b.max.toArray() }; } };
   const q = new URLSearchParams(location.search);
   if (q.has('auto')) {
     startMatch('solo', true);
@@ -254,6 +309,21 @@ function openSettings() {
 }
 function closeSettings() { $('settings').classList.add('hidden'); }
 
+/** out of the match and back to the menu — the way out he was missing */
+function exitToMenu() {
+  closeSettings();
+  showMic(false);
+  stopMic();
+  state.paused = false;
+  state.phase = 'menu';
+  document.exitPointerLock && document.exitPointerLock();
+  $('endScreen').classList.add('hidden');
+  $('hud').classList.add('hidden');
+  $('menu').classList.remove('hidden');
+  $('btnSolo').textContent = 'ابدأ اللعب';
+  $('btnSolo').onclick = () => startMatch('solo');
+}
+
 function wireSettings() {
   applyBtnCfg();
   $('setSize').oninput = e => saveSettings('s', Number(e.target.value));
@@ -266,8 +336,84 @@ function wireSettings() {
   };
   $('setDone').onclick = closeSettings;
   $('setClose').onclick = closeSettings;
+  $('setExit').onclick = () => exitToMenu();
+  // keep panel touches inside the panel: the canvas look-drag must not steal a slider
+  ['pointerdown','pointermove','pointerup','touchstart','touchmove'].forEach(ev =>
+    $('settings').addEventListener(ev, e => e.stopPropagation(), { passive: true }));
 }
 
+
+// ---------------------------------------------------------------- voice chat
+// The mic rides the same WebRTC peer connection the hotspot game data uses: no server, no
+// extra library. One button, the same behaviour in every multiplayer room.
+let micStream = null, micLive = false;
+
+function showMic(on) { const w = $('micWrap'); if (w) w.classList.toggle('hidden', !on); }
+
+function setMicUI(state, msg) {
+  const b = $('btnMic'), t = $('micStat');
+  if (b) { b.classList.toggle('live', state === 'live'); b.classList.toggle('muted', state === 'muted'); }
+  if (t) { t.textContent = msg; t.classList.toggle('live', state === 'live'); t.classList.toggle('warn', state === 'err'); }
+}
+
+function stopMic() {
+  if (micStream) { try { micStream.getTracks().forEach(t => t.stop()); } catch (e) {} micStream = null; }
+  if (lan) lan.muteMic(true);
+  micLive = false;
+}
+
+/** the mic is offered wherever there is a live multiplayer connection */
+function micAvailable() {
+  if (lan && lan.pc) return 'lan';
+  if (net && net.ws && net.ws.readyState === 1) return 'server';
+  return null;
+}
+
+function updateMic() {
+  const where = micAvailable();
+  showMic(!!where && state.phase === 'play');
+  if (!where) return;
+  if (where === 'lan') setMicUI(micLive ? 'live' : 'muted', micLive ? 'المايك شغال' : 'المايك مقفول');
+  else setMicUI('muted', 'الصوت في غرفة الهوت سبوت');
+}
+
+async function toggleMic() {
+  const where = micAvailable();
+  if (!where) { setMicUI('err', 'المايك في الغرفة لما تكون متصل بلاعب'); return; }
+  if (where !== 'lan') { setMicUI('err', 'الصوت بيشتغل في غرفة الهوت سبوت'); return; }
+  if (micLive) { micLive = false; lan.muteMic(true); setMicUI('muted', 'المايك مقفول'); return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    setMicUI('err', 'المتصفح مش بيسمح بالمايك هنا'); return;
+  }
+  setMicUI('muted', 'بنطلب صلاحية المايك…');
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+    const track = micStream.getAudioTracks()[0];
+    if (!track) throw new Error('no-track');
+    await lan.setMic(track);
+    track.onended = () => { micLive = false; setMicUI('muted', 'المايك مقفول'); };
+    micLive = true;
+    setMicUI('live', 'المايك شغال');
+    feed('المايك شغال — صاحبك هيسمعك');
+  } catch (e) {
+    micLive = false;
+    const n = (e && (e.name || e.message)) || '';
+    if (n === 'NotAllowedError' || n === 'SecurityError' || n === 'PermissionDeniedError') {
+      setMicUI('err', 'المتصفح رفض المايك — افتح الصلاحية وجرب تاني');
+      feed('المايك محتاج صلاحية من المتصفح: دوس على علامة القفل جنب اللينك واسمح بالمايك');
+    } else if (n === 'NotFoundError' || n === 'DevicesNotFoundError') {
+      setMicUI('err', 'مفيش مايك في الجهاز');
+    } else if (n === 'NotReadableError' || n === 'TrackStartError') {
+      setMicUI('err', 'المايك مشغول بتطبيق تاني');
+    } else if (n === 'no-audio-line') {
+      setMicUI('err', 'الاتصال مش حامل خط صوت — اعمل غرفة جديدة');
+    } else {
+      setMicUI('err', 'المايك مش شغال');
+    }
+    stopMic();
+  }
+}
 
 // ---------------------------------------------------------------- LAN: hotspot, no internet
 let lan = null, lanRole = null, lanStep = null;
@@ -312,6 +458,9 @@ function lanBind() {
     }
   };
   dc.onclose = () => lanStat('انقطع الاتصال');
+  // the friend's voice, straight from the same connection
+  lan.onstream = st => { const a = $('peerAudio'); if (a) { a.srcObject = st; a.play().catch(() => {}); } };
+  if (lan.remoteStream) lan.onstream(lan.remoteStream);
   // the host's own welcome, so both sides have a roster
   net.handle(JSON.stringify({ t: 'welcome', you: net.me, players: [...net.players.values()] }));
   if (lanRole === 'guest') shim.send(JSON.stringify({ t: 'hello', name: net.name }));
@@ -325,6 +474,8 @@ async function lanWaitOpen() {
     lanStat('متصل — الغرفة جاهزة');
     $('lanBox').classList.add('hidden');
     startMatch('solo');
+    updateMic();
+    setMicUI('muted', 'المايك مقفول — دوس عشان تتكلم');
     feed('متصلين على نفس الشبكة — يلا نلعب');
   } catch (e) {
     console.warn('lan open failed: ' + (e && e.message) + ' dc=' + (lan && lan.dc && lan.dc.readyState) + ' st=' + (lan && lan.state));
@@ -530,19 +681,109 @@ function buildWeapon() {
     holders.push(holder);
   });
   weaponRig.userData.holders = holders;
+  window.__weaponHolders = holders; window.__THREE = THREE; window.__weaponRig = weaponRig;
 
   // muzzle flash sprite from the Kenney particle pack
   const flashTex = new THREE.TextureLoader().load('./assets/ui/particles/flare_01.png');
+  if (assets && assets.tex) assets.tex.flare = flashTex;   // impacts reuse the same downloaded sprite
   const mat = new THREE.SpriteMaterial({ map: flashTex, color: 0xffd9a0, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0 });
   muzzle = new THREE.Sprite(mat);
   muzzle.scale.setScalar(0.14);
   weaponRig.add(muzzle);
+  // a second, wider sprite at right angles: reads as a star instead of a blob
+  const mat2 = new THREE.SpriteMaterial({ map: flashTex, color: 0xfff0c8, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0 });
+  const flash2 = new THREE.Sprite(mat2);
+  flash2.scale.setScalar(0.2);
+  weaponRig.add(flash2);
+  weaponRig.userData.flash2 = flash2;
   const flashLight = new THREE.PointLight(0xffc070, 0, 9, 2);
   weaponRig.add(flashLight);
   weaponRig.userData.flashLight = flashLight;
 
+  // first-person hands: the CC0 FPS arms rig, posed on the grip and the handguard
+  buildHands();
+
   applyWeaponBase(state.weapon || 0);
   $('wname').textContent = W().name;
+}
+
+// ---------------------------------------------------------------- first-person hands
+// One downloaded CC0 rig (OpenGameArt "fps arms"), posed once and parented under the weapon
+// rig, so the hands move, sway and kick with the gun instead of floating beside it.
+// the arms rig is posed on the weapon: the group transform puts the two hands at the
+// handguard and the grip, and the two upper-arm bones swing them forward and inward
+const HANDS_ENABLED = false;   // taken out of this build (main, 00:12): two cut-off forearms read worse than a bare rifle
+const HANDS_POSE = { upper_armR: [-15, 0, -8], upper_armL: [-15, 0, -28] };
+
+function buildHands() {
+  if (!HANDS_ENABLED) return;
+  const src = assets && assets.gltf && (assets.gltf.arms2 || assets.gltf.arms);
+  if (!src) return;
+  const H = HANDS || { s: 0.05, p: [0.17, -0.06, -0.46], r: [0, Math.PI, 0] };
+  HANDS = H;
+  const g = src.scene;   // a cloned skinned mesh keeps the old skeleton and collapses
+  const mat = new THREE.MeshStandardMaterial({
+    map: (assets.tex && (assets.tex.arms2D || assets.tex.armsD)) || null,
+    roughness: 0.62, metalness: 0.02, color: 0xffffff, side: THREE.DoubleSide,
+  });
+  g.traverse(n => {
+    if (n.isMesh) { n.material = mat; n.frustumCulled = false; n.renderOrder = 11; n.castShadow = false; n.receiveShadow = false; }
+  });
+  g.scale.setScalar(H.s);
+  g.position.set(H.p[0], H.p[1], H.p[2]);
+  g.rotation.set(H.r[0], H.r[1], H.r[2]);
+  // swing the upper arms forward/inward so the hands close on the weapon
+  const q = new THREE.Quaternion();
+  for (const [bone, r] of Object.entries(HANDS_POSE)) {
+    const b = g.getObjectByName(bone); if (!b) continue;
+    if (r[0]) { q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), r[0] * Math.PI / 180); b.quaternion.premultiply(q); }
+    if (r[1]) { q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), r[1] * Math.PI / 180); b.quaternion.premultiply(q); }
+    if (r[2]) { q.setFromAxisAngle(new THREE.Vector3(0, 0, 1), r[2] * Math.PI / 180); b.quaternion.premultiply(q); }
+  }
+  weaponRig.add(g);
+  weaponRig.userData.hands = g;
+}
+
+// Put the two hands exactly on the weapon: the right hand on the grip, the left on the
+// handguard. Solves the group transform from the bone rest positions, so it is not eyeballed.
+function fitHands(gripZ = 0.10, guardZ = -0.20) {
+  const g = weaponRig && weaponRig.userData.hands;
+  const h = weaponRig && weaponRig.userData.holder;
+  if (!g || !h) return null;
+  const R = g.getObjectByName('handR'), L = g.getObjectByName('handL');
+  if (!R || !L) return null;
+  weaponRig.updateMatrixWorld(true);
+  const grip = h.localToWorld(new THREE.Vector3(0.0, -0.030, gripZ));
+  const guard = h.localToWorld(new THREE.Vector3(0.0, -0.020, guardZ));
+  // hand bones in the model's own space (the group is reset to identity first)
+  const saved = { p: g.position.clone(), r: g.rotation.clone(), s: g.scale.x };
+  g.position.set(0, 0, 0); g.rotation.set(0, 0, 0); g.scale.setScalar(1);
+  weaponRig.updateMatrixWorld(true);
+  const rw = new THREE.Vector3(), lw = new THREE.Vector3();
+  R.getWorldPosition(rw); L.getWorldPosition(lw);
+  const rigInv = new THREE.Matrix4().copy(weaponRig.matrixWorld).invert();
+  rw.applyMatrix4(rigInv); lw.applyMatrix4(rigInv);      // rig space, same frame as the holder
+  const spanLocal = new THREE.Vector3().subVectors(lw, rw);
+  const spanTarget = new THREE.Vector3().subVectors(guard, grip);
+  const s = spanTarget.length() / Math.max(0.0001, spanLocal.length());
+  const angLocal = Math.atan2(spanLocal.x, spanLocal.z);
+  const angTarget = Math.atan2(spanTarget.x, spanTarget.z);
+  const ry = angTarget - angLocal;
+  const mid = new THREE.Vector3().addVectors(rw, lw).multiplyScalar(0.5);
+  const midTarget = new THREE.Vector3().addVectors(grip, guard).multiplyScalar(0.5);
+  const rot = new THREE.Matrix4().makeRotationY(ry);
+  const pos = midTarget.clone().sub(mid.applyMatrix4(rot).multiplyScalar(s));
+  g.scale.setScalar(s); g.position.copy(pos); g.rotation.set(0, ry, 0);
+  g.position.set(saved.p.x, saved.p.y, saved.p.z);
+  g.position.copy(pos);
+  HANDS = { s, p: [pos.x, pos.y, pos.z], r: [0, ry, 0] };
+  return { s: +s.toFixed(4), ry: +ry.toFixed(3), pos: [+pos.x.toFixed(3), +pos.y.toFixed(3), +pos.z.toFixed(3)], grip: grip.toArray().map(v=>+v.toFixed(3)), guard: guard.toArray().map(v=>+v.toFixed(3)) };
+}
+
+function setHands(s, px, py, pz, rx, ry, rz) {
+  const g = weaponRig && weaponRig.userData.hands; if (!g) return false;
+  g.scale.setScalar(s); g.position.set(px, py, pz); g.rotation.set(rx, ry, rz);
+  return true;
 }
 
 /** point the rig at weapon i: rest pose, muzzle position, flash light */
@@ -559,6 +800,7 @@ function applyWeaponBase(i) {
 }
 
 function switchWeapon(i) {
+  if (state.mode === 'war') return;
   if (i === state.weapon || state.reloading || !state.alive || !WEAPONS[i]) return;
   if (!state.mags) state.mags = WEAPONS.map(w => ({ mag: w.mag, res: w.reserve }));
   state.mags[state.weapon] = { mag: state.ammo, res: state.reserve };
@@ -596,8 +838,8 @@ function fireTracer(from, to) {
 function impact(at, normal, kind) {
   // dust puff from the Kenney particle pack
   const spr = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: assets.gltf.__dustTex || null, color: kind === 'blood' ? 0x9b1414 : 0xb9a98d,
-    transparent: true, opacity: 0.55, depthWrite: false,
+    map: (assets.tex && assets.tex.flare) || null, color: kind === 'blood' ? 0xb01818 : 0xd8c7a2,
+    transparent: true, opacity: 0.75, depthWrite: false, blending: THREE.AdditiveBlending,
   }));
   spr.position.copy(at);
   spr.scale.setScalar(0.22 + Math.random() * 0.14);
@@ -613,11 +855,170 @@ function impact(at, normal, kind) {
   requestAnimationFrame(anim);
 }
 
+// ------------------------------------------------------------------ tank fx
+// every puff reuses the downloaded flare sprite; the light is what sells the flash on a phone
+function muzzleFlash(at, dir, size = 1.6) {
+  const spr = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: (assets.tex && assets.tex.flare) || null, color: 0xffd8a0,
+    transparent: true, opacity: 1, depthWrite: false, blending: THREE.AdditiveBlending,
+  }));
+  spr.position.copy(at);
+  spr.scale.setScalar(size);
+  scene.add(spr);
+  const light = new THREE.PointLight(0xffc070, 26 * size, 26, 2);
+  light.position.copy(at);
+  scene.add(light);
+  const t0 = performance.now();
+  const anim = () => {
+    const t = (performance.now() - t0) / 220;
+    if (t >= 1) { scene.remove(spr); scene.remove(light); spr.material.dispose(); return; }
+    spr.material.opacity = 1 - t;
+    spr.scale.setScalar(size * (1 + t * 0.8));
+    light.intensity = 26 * size * (1 - t);
+    requestAnimationFrame(anim);
+  };
+  requestAnimationFrame(anim);
+}
+
+function smokePuff(at, size = 0.6, color = 0x8a8378, life = 0.5) {
+  const spr = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: (assets.tex && assets.tex.flare) || null, color, transparent: true, opacity: 0.5, depthWrite: false,
+  }));
+  spr.position.copy(at);
+  spr.scale.setScalar(size);
+  scene.add(spr);
+  const t0 = performance.now();
+  const anim = () => {
+    const t = (performance.now() - t0) / (life * 1000);
+    if (t >= 1) { scene.remove(spr); spr.material.dispose(); return; }
+    spr.material.opacity = 0.45 * (1 - t);
+    spr.scale.setScalar(size * (1 + t * 2.2));
+    spr.position.y += 0.008;
+    requestAnimationFrame(anim);
+  };
+  requestAnimationFrame(anim);
+}
+
+function explosion(at, size = 1) {
+  if (sfx) { sfx.play('shot1', { gain: 1.0 * size, rate: 0.42 }); sfx.play('kill', { gain: 0.5, rate: 0.6 }); }
+  muzzleFlash(at, new THREE.Vector3(0, 1, 0), 5.2 * size);
+  for (let i = 0; i < (LOWP ? 4 : 7); i++) {
+    const p = at.clone().add(new THREE.Vector3((Math.random() - 0.5) * 2.4, Math.random() * 1.6, (Math.random() - 0.5) * 2.4));
+    smokePuff(p, 1.1 + Math.random() * 1.2, 0x6d665c, 0.9 + Math.random() * 0.5);
+  }
+  const d = at.distanceTo(camera.position);
+  shake = Math.min(2.2, shake + clamp(9 / Math.max(4, d), 0.2, 2.0) * size);
+}
+
 // ------------------------------------------------------------------ player
+// ------------------------------------------------------------------ maps
+function loadWorld(kind) {
+  if (!assets) return;
+  if (worldGroup) {
+    scene.remove(worldGroup);
+    // geometries are shared with the loaded source models, so only the per-instance
+    // materials and the map's own ground/plane geometries are thrown away here
+    const keepGeo = new Set();
+    for (const g of Object.values(assets.gltf || {})) {
+      const sc = g && g.scene;
+      if (sc) sc.traverse(n => { if (n.isMesh && n.geometry) keepGeo.add(n.geometry); });
+    }
+    worldGroup.traverse(o => {
+      if (!o.isMesh) return;
+      if (o.geometry) {
+        o.geometry.disposeBoundsTree && o.geometry.disposeBoundsTree();
+        if (!keepGeo.has(o.geometry)) o.geometry.dispose();
+      }
+      const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+      for (const m of mats) {
+        for (const k of ['map', 'normalMap', 'roughnessMap', 'emissiveMap']) if (m[k] && m[k].isTexture && !m[k].__shared) { /* shared downloaded textures stay */ }
+        m.dispose();
+      }
+    });
+    worldGroup = null;
+  }
+  if (war) { war = null; playerTank = null; }
+  worldGroup = new THREE.Group();
+  scene.add(worldGroup);
+  colliders.length = 0;
+  world = (kind === 'war')
+    ? buildWarWorld(worldGroup, assets, renderer, { low: LOWP })
+    : (kind === 'yard' ? buildWorld(worldGroup, assets, renderer, { low: LOWP })
+      : buildMapWorld(worldGroup, assets, renderer, { low: LOWP }, kind));
+  scene.background = world.sky || assets.hdri || new THREE.Color(0x2a2b33);
+  scene.environment = assets.hdri || null;
+  if ('backgroundIntensity' in scene) scene.backgroundIntensity = 1;
+  if ('environmentIntensity' in scene) scene.environmentIntensity = world.envI != null ? world.envI : (kind === 'war' ? 0.50 : 0.55);
+  scene.fog = world.fog || new THREE.Fog(0x4a3d33, 34, 120);
+  colliders.push(...world.statics);
+  // the player collides with the map through the BVH collider list, so rebuild it after a swap
+  if (bots) { bots.colliders = colliders; }
+}
+
+function startWar() {
+  state.mode = 'war';
+  state.map = 'war';
+  if (!world || !world.flags) loadWorld('war');
+  war = new War(worldGroup, assets, colliders, {
+    onFire: (tank, at, dir) => {
+      if (sfx) { sfx.play('shot4', { gain: tank === playerTank ? 1.0 : 0.55, rate: 0.55 }); }
+      if (tank === playerTank) {
+        shake = Math.min(1.5, shake + 1.1);
+        recoilKick = 1;
+        muzzleFlash(at, dir, 2.4);
+      } else muzzleFlash(at, dir, 1.6);
+      if (net && net.ws && net.ws.readyState === 1 && tank === playerTank) {
+        net.sendEvent(`BOOM|${at.x.toFixed(1)}|${at.y.toFixed(1)}|${at.z.toFixed(1)}|${dir.x.toFixed(2)}|${dir.y.toFixed(2)}|${dir.z.toFixed(2)}`);
+      }
+    },
+    onTrail: at => smokePuff(at, 0.5, 0x8a8378, 0.35),
+    onExplode: (at, size) => explosion(at, size),
+    onDamage: (tank, dmg, dead, owner) => {
+      if (dead) {
+        const mine = owner === playerTank;
+        if (net && net.ws && net.ws.readyState === 1 && mine && tank.name && tank.team !== 0) net.sendEvent(`KILL|${net.me && net.me.name}|${tank.name}`);
+        if (tank.team === 1) { state.score.you++; state.kills++; feed(`<b>أنت</b> <i>✕</i> ${tank.name}`); }
+        else { state.score.them++; feed(`<b>${tank.name}</b> <i>✕</i> دُمرت`); }
+        updateHud();
+        if (tank === playerTank) tankDeath();
+      } else if (tank === playerTank) {
+        state.hp = Math.round((tank.armour / TANK.armour) * 100);
+        $('dmgFlash').classList.add('on');
+        setTimeout(() => $('dmgFlash').classList.remove('on'), 180);
+        if (sfx) sfx.hit(false);
+        updateHud();
+      }
+    },
+  });
+  war.setup(net && net.me && net.me.name ? net.me.name : 'أنت');
+  playerTank = war.player;
+  state.inTank = true;
+  state.hp = 100;
+  $('statLbl').textContent = 'درع الدبابة';
+  $('wname').textContent = 'مدفع ١٢٠';
+  $('scoreBox').querySelector('.lbl').textContent = 'مصر / الأرجنتين';
+}
+
+function tankDeath() {
+  state.deaths++;
+  state.alive = false;
+  setTimeout(() => {
+    if (state.mode !== 'war' || !war) return;
+    const fresh = war.make(0, net && net.me && net.me.name ? net.me.name : 'أنت');
+    if (!fresh) return;
+    fresh.place(0, 52, Math.PI);
+    war.player = fresh; playerTank = fresh;
+    state.hp = 100; state.alive = true;
+    updateHud();
+  }, 4200);
+}
+
 function resetPlayer() {
+  const sp = (world && world.spawn) ? new THREE.Vector3(world.spawn[0], 0, world.spawn[2]) : SPAWNS[0].clone();
+  const sy = (world && world.spawn && world.spawn.length > 3) ? world.spawn[3] : Math.PI;
   player = {
-    pos: SPAWNS[0].clone(), vel: new THREE.Vector3(),
-    yaw: Math.PI, pitch: 0, onGround: true, crouch: false, sprinting: false,
+    pos: sp.clone(), vel: new THREE.Vector3(),
+    yaw: sy, pitch: 0, onGround: true, crouch: false, sprinting: false,
     eye: CFG.eye, step: 0, moveAmt: 0, dip: 0, dipV: 0,
   };
   camera.position.copy(player.pos).setY(CFG.eye);
@@ -637,7 +1038,19 @@ function resetMatch() {
   updateStanceUI(); state.timeLeft = CFG.matchTime;
   state.score.you = 0; state.score.them = 0; state.kills = 0; state.deaths = 0;
   state.streak = 0; state.bestStreak = 0;
-  bots && bots.reset();
+  if (state.mode === 'war') {
+    if (!war) startWar();
+    else { war.setup(net && net.me && net.me.name ? net.me.name : 'أنت'); playerTank = war.player; state.inTank = true; state.hp = 100; }
+    if (bots) bots.list.forEach(b => { b.mesh.visible = false; });
+    if (weaponRig) weaponRig.visible = false;
+    updateHud();
+    return;
+  }
+  if (bots) { bots.reset(); bots.list.forEach(b => { b.mesh.visible = true; }); }
+  if (weaponRig) weaponRig.visible = true;
+  state.inTank = false;
+  const sl = $('statLbl'); if (sl) sl.textContent = 'صحة';
+  const lbl = $('scoreBox') && $('scoreBox').querySelector('.lbl'); if (lbl) lbl.textContent = 'أنت / الأعداء';
   updateHud();
 }
 
@@ -682,11 +1095,17 @@ function wireTouch() {
     if (e.pointerType === 'mouse' || state.phase !== 'play') return;
     const g = toGame(e.clientX, e.clientY);
     const fh = fireHit(e);
-    if (fh) {
-      firePtr = e.pointerId; fireMode = fh;
-      mouseDown = true; if (fh === 'aim') aimHeld = true;
-      const el = $(fh === 'aim' ? 'btnAim' : 'btnFire');
-      if (el) el.classList.add('on');
+    if (fh === 'aim') {                        // scope only: look through it, no shot
+      aimPtr = e.pointerId; aimHeld = true; markBtn('btnAim', true);
+      tLook.id = e.pointerId; tLook.lx = e.clientX; tLook.ly = e.clientY;
+      try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+      e.preventDefault();
+      return;
+    }
+    if (fh === 'fire') {                       // fire only: the scope state is left alone
+      firePtr = e.pointerId; markBtn('btnFire', true);
+      if (W().auto === false) shoot(performance.now());   // one shot per press
+      else mouseDown = true;
       tLook.id = e.pointerId; tLook.lx = e.clientX; tLook.ly = e.clientY;
       try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
       e.preventDefault();
@@ -725,7 +1144,7 @@ function wireTouch() {
   }, { passive: false });
 
   const endLook = e => {
-    if (e.pointerId === firePtr) fireUp();
+    endPtr(e);
     if (e.pointerId === tMove.id) { tMove.id = null; tMove.x = 0; tMove.y = 0; stickHome(); }
     if (e.pointerId === tLook.id) tLook.id = null;
   };
@@ -785,7 +1204,7 @@ function wireTouch() {
   };
   // The two fire buttons are drawn but do not take pointer events: the canvas owns every touch, so a
   // thumb that lands on fire is also a look thumb and can drag to spin while it keeps firing.
-  let firePtr = null, fireMode = null;
+  let firePtr = null, aimPtr = null;
   const fireHit = e => {
     const inR = r => e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
     const a = $('btnAim'), b = $('btnFire');
@@ -793,15 +1212,19 @@ function wireTouch() {
     if (b && inR(b.getBoundingClientRect())) return 'fire';
     return null;
   };
-  const fireUp = () => {
-    if (firePtr === null) return;
-    const el = $(fireMode === 'aim' ? 'btnAim' : 'btnFire');
-    if (el) el.classList.remove('on');
-    firePtr = null; fireMode = null;
-    mouseDown = false; aimHeld = false;
+  const markBtn = (id, on) => { const el = $(id); if (el) el.classList.toggle('on', on); };
+  // scope and fire are two different actions on two different fingers: holding the scope
+  // never shoots, and lifting the fire thumb never drops the scope.
+  const fireUp = () => { if (firePtr === null) return; firePtr = null; mouseDown = false; markBtn('btnFire', false); };
+  const aimUp = () => { if (aimPtr === null) return; aimPtr = null; aimHeld = false; markBtn('btnAim', false); };
+  const endPtr = e => {
+    if (e && e.pointerId !== undefined) {
+      if (e.pointerId === firePtr) fireUp();
+      if (e.pointerId === aimPtr) aimUp();
+    } else { fireUp(); aimUp(); }
   };
-  addEventListener('pointerup', fireUp);
-  addEventListener('pointercancel', fireUp);
+  addEventListener('pointerup', endPtr);
+  addEventListener('pointercancel', endPtr);
   hold($('btnReload'), () => reload(), () => {});
   tap($('btnCrouch'), () => setStance('crouch'));
   tap($('btnProne'), () => setStance('prone'));
@@ -811,10 +1234,34 @@ function wireTouch() {
 
 // ------------------------------------------------------------------ input
 function wireUI() {
-  $('btnSolo').onclick = () => startMatch('solo');
+  $('btnSolo').onclick = () => startMatch('solo', false, 'yard');
+  const bw = $('btnWar');
+  if (bw) bw.onclick = () => startMatch('solo', false, 'war');
+  const mp = $('mapPick');
+  if (mp) {
+    mp.innerHTML = '';
+    for (const m of MAPS) {
+      const b = document.createElement('button');
+      b.className = 'mapBtn' + (m.id === 'war' ? ' war' : '');
+      b.textContent = m.name;
+      b.onclick = () => startMatch('solo', false, m.id);
+      mp.appendChild(b);
+    }
+  }
   $('btnHost').onclick = () => hostRoom();
   $('btnAgain').onclick = () => { $('endScreen').classList.add('hidden'); resetMatch(); startMatch('solo'); };
   $('btnRefresh').onclick = () => refreshRooms();
+  const mic = $('btnMic');
+  if (mic) {
+    const hitMic = e => { e.preventDefault(); e.stopPropagation(); toggleMic(); };
+    mic.addEventListener('pointerdown', hitMic, { passive: false });
+    mic.addEventListener('click', e => e.preventDefault());
+  }
+  // some browsers hold the first play() until a gesture — retry on the next tap
+  addEventListener('pointerdown', () => {
+    const a = $('peerAudio');
+    if (a && a.srcObject && a.paused) a.play().catch(() => {});
+  }, { passive: true });
   addEventListener('keydown', e => {
     keys[e.code] = true;
     if (e.code === 'KeyR') reload();
@@ -859,13 +1306,20 @@ function setPos(x, y, z, yaw, pitch) {
   player.pos.set(x, y, z); player.yaw = yaw; player.pitch = pitch || 0;
 }
 
-function startMatch(mode, noLock) {
+function startMatch(mode, noLock, kind) {
   $('menu').classList.add('hidden');
   $('hud').classList.remove('hidden');
   $('endScreen').classList.add('hidden');
   state.phase = 'play';
   state.paused = false;
+  const want = kind || state.map || 'yard';
+  if (want !== state.map) {
+    state.map = want;
+    state.mode = want === 'war' ? 'war' : 'yard';
+    loadWorld(want);
+  }
   if (mode !== 'resume') resetMatch();
+  updateMic();
   if (mode === 'host') { /* net hook */ }
   enterImmersive();
   if (!noLock && !isTouch) $('c').requestPointerLock && $('c').requestPointerLock();
@@ -874,6 +1328,7 @@ function startMatch(mode, noLock) {
 
 // ------------------------------------------------------------------ shooting
 function reload() {
+  if (state.mode === 'war') return;      // the cannon reloads itself
   const w = W();
   if (state.reloading || state.ammo >= w.mag || state.reserve === 0) return;
   state.reloading = true;
@@ -892,6 +1347,13 @@ function reload() {
 }
 
 function shoot(now) {
+  if (state.mode === 'war') {
+    if (!state.alive) return;
+    if (now - (lastShot || 0) < 250) return;
+    lastShot = now;
+    fireTank();
+    return;
+  }
   state.shotsEntered = (state.shotsEntered || 0) + 1;
   if (state.reloading || !state.alive) return;
   const w = W();
@@ -906,8 +1368,16 @@ function shoot(now) {
   spread = Math.min(spread + w.spread * (aimHeld ? 0.30 : 1), 0.03);
   muzzle.material.opacity = 1;
   muzzle.material.rotation = Math.random() * 6.28;
-  muzzle.scale.setScalar(0.11 + Math.random() * 0.05);
-  weaponRig.userData.flashLight.intensity = 9;
+  muzzle.scale.setScalar((0.13 + Math.random() * 0.06) * (w.flash || 1));
+  const fl = weaponRig.userData.flashLight;
+  fl.intensity = 13 * (w.flash || 1);
+  fl.distance = 10;
+  if (weaponRig.userData.flash2) {
+    const f2 = weaponRig.userData.flash2;
+    f2.material.opacity = 0.85;
+    f2.material.rotation = Math.random() * 6.28;
+    f2.scale.setScalar((0.20 + Math.random() * 0.08) * (w.flash || 1));
+  }
   if (sfx) sfx.shot();
 
   const origin = new THREE.Vector3();
@@ -938,9 +1408,10 @@ function shoot(now) {
     fireTracer(origin.clone().add(dir.clone().multiplyScalar(0.6)), hitRemote.point);
     hitmarker(false);
     if (sfx) sfx.hit(false);
-    if (net) net.sendEvent(`HIT|${hitRemote.r.name}|${w.dmg}`);
+    const rdmg = dmgAt(w, hitRemote.dist);
+    if (net) net.sendEvent(`HIT|${hitRemote.r.name}|${Math.round(rdmg)}`);
     if (hitRemote.r.hp === undefined) hitRemote.r.hp = 100;
-    hitRemote.r.hp -= w.dmg;
+    hitRemote.r.hp -= rdmg;
     if (hitRemote.r.hp <= 0) {
       hitRemote.r.hp = 100;
       state.score.you++; state.kills++; feed(`<b>أنت</b> <i>✕</i> ${hitRemote.r.name}`);
@@ -950,8 +1421,8 @@ function shoot(now) {
     return;
   }
   if (hitBot && hitBot.dist < wallDist) {
-    const dmg = w.dmg * (hitBot.head ? CFG.headMul : 1);
-    const killed = bots.damage(hitBot.bot, dmg, origin);
+    const dmg = dmgAt(w, hitBot.dist) * zoneMul(w, hitBot.bot, hitBot.point, hitBot.head);
+    const killed = bots.damage(hitBot.bot, dmg, origin, w);
     hitmarker(hitBot.head);
     impact(hitBot.point, dir.clone().negate(), 'blood');
     fireTracer(origin.clone().add(dir.clone().multiplyScalar(0.6)), hitBot.point);
@@ -963,6 +1434,22 @@ function shoot(now) {
   } else {
     fireTracer(origin.clone().add(dir.clone().multiplyScalar(0.6)), origin.clone().add(dir.clone().multiplyScalar(60)));
   }
+}
+
+// damage of weapon w at distance d, after the range falloff
+function dmgAt(w, d) {
+  const near = w.near || 20, far = w.far || 60, mul = w.minMul === undefined ? 0.5 : w.minMul;
+  if (d <= near) return w.dmg;
+  if (d >= far) return w.dmg * mul;
+  return w.dmg * (1 - (d - near) / (far - near) * (1 - mul));
+}
+
+// head / body / legs multiplier for a bot hit
+function zoneMul(w, bot, point, head) {
+  if (head) return w.headMul || CFG.headMul;
+  const above = point.y - bot.pos.y;              // metres above the bot's feet
+  if (above < 0.85) return 0.75;                  // legs
+  return 1;                                       // torso
 }
 
 function sphereDist(origin, dir, center, radius) {
@@ -993,6 +1480,14 @@ function onBotKilled(bot) {
 }
 
 function onPlayerHit(dmg) {
+  if (state.mode === 'war') {
+    if (!playerTank || !playerTank.alive) return;
+    const dead = playerTank.hurt(dmg);
+    state.hp = Math.round((playerTank.armour / TANK.armour) * 100);
+    if (dead) { state.score.them++; tankDeath(); }
+    updateHud();
+    return;
+  }
   if (!state.alive) return;
   state.hp = Math.max(0, state.hp - dmg);
   const f = $('dmgFlash');
@@ -1047,9 +1542,17 @@ function updateHud() {
   const bar = $('hpBar');
   bar.style.width = clamp(state.hp, 0, 100) + '%';
   bar.classList.toggle('low', state.hp <= 35);
-  $('ammoMag').textContent = state.ammo;
-  $('ammoRes').textContent = state.reserve;
-  $('wname').textContent = W().name;
+  if (state.mode === 'war' && playerTank) {
+    $('ammoMag').textContent = playerTank.cool > 0 ? '0' : '1';
+    $('ammoRes').textContent = playerTank.shells;
+    $('reloadHint').classList.toggle('hidden', playerTank.cool <= 0);
+    if (playerTank.cool > 0) $('reloadHint').textContent = 'بنجهّز القذيفة… ' + playerTank.cool.toFixed(1);
+    else $('reloadHint').textContent = 'إعادة تعبئة…';
+  } else {
+    $('ammoMag').textContent = state.ammo;
+    $('ammoRes').textContent = state.reserve;
+    $('wname').textContent = W().name;
+  }
   $('scoreYou').textContent = state.score.you;
   $('scoreThem').textContent = state.score.them;
   const m = Math.floor(state.timeLeft / 60), s = Math.floor(state.timeLeft % 60);
@@ -1134,7 +1637,7 @@ function movePlayer(dt) {
   const shX = (Math.random() - 0.5) * shake * 0.028;
   const shY = (Math.random() - 0.5) * shake * 0.028;
 
-  const fovTarget = aimHeld ? 30 : 74 + (p.sprinting && moving ? 4.5 : 0);
+  const fovTarget = aimHeld ? (W().zoom || 30) : 74 + (p.sprinting && moving ? 4.5 : 0);
   if (Math.abs(camera.fov - fovTarget) > 0.05) {
     camera.fov += (fovTarget - camera.fov) * Math.min(1, dt * 7);
     camera.updateProjectionMatrix();
@@ -1143,6 +1646,59 @@ function movePlayer(dt) {
   camera.position.set(p.pos.x + bobX * 0.55, p.pos.y + p.eye + bobY + p.dip, p.pos.z);
   camera.rotation.set(p.pitch + recoil * 0.012 + shY, p.yaw + shX, roll);
   if (sfx && moving) sfx.footstep(dt, p.sprinting);
+}
+
+function moveTank(dt) {
+  const p = player;
+  const t = playerTank;
+  if (!t) { movePlayer(dt); return; }
+  // drive with the same inputs the soldier walks with: stick/keys = throttle + steer
+  let thr = 0, steer = 0;
+  if (keys.KeyW || keys.ArrowUp) thr += 1;
+  if (keys.KeyS || keys.ArrowDown) thr -= 1;
+  if (keys.KeyA || keys.ArrowLeft) steer -= 1;
+  if (keys.KeyD || keys.ArrowRight) steer += 1;
+  if (tMove.id !== null && (tMove.x || tMove.y)) {
+    thr -= tMove.y;
+    steer += tMove.x;
+    thr = clamp(thr, -1, 1); steer = clamp(steer, -1, 1);
+  }
+  t.drive(dt, thr, steer);
+
+  // the turret swings toward wherever he is looking; the camera then rides the turret
+  const wantYaw = p.yaw;
+  let d = wantYaw - (t.yaw + t.turretYaw);
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  const step = TANK.turretRate * dt * 1.35;
+  t.turretYaw = t.turretYaw + clamp(d, -step, step);
+  t.gunPitch += clamp(clamp(p.pitch, -0.14, 0.28) - t.gunPitch, -step, step);
+  t.sync();
+
+  // camera sits on the turret roof looking down the barrel
+  const a = t.yaw + t.turretYaw;
+  const fwd = new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
+  const bob = Math.sin(performance.now() * 0.006) * 0.02 * Math.min(1, Math.abs(t.speed) / 4);
+  shake *= Math.exp(-dt * 9);
+  const shX = (Math.random() - 0.5) * shake * 0.03;
+  const shY = (Math.random() - 0.5) * shake * 0.03;
+  camera.position.set(
+    t.pos.x + fwd.x * 0.15,
+    t.pos.y + t.height * 0.80 + bob,
+    t.pos.z + fwd.z * 0.15);
+  camera.rotation.set(t.gunPitch * 0.55 + shY, a + shX, (Math.random() - 0.5) * shake * 0.01);
+  const fovT = aimHeld ? 22 : 62;
+  if (Math.abs(camera.fov - fovT) > 0.1) { camera.fov += (fovT - camera.fov) * Math.min(1, dt * 8); camera.updateProjectionMatrix(); }
+  p.pos.set(t.pos.x, 0, t.pos.z);
+  p.yaw = a; p.pitch = t.gunPitch;
+  if (sfx && Math.abs(t.speed) > 0.5) sfx.play('step1', { gain: 0.05, rate: 0.35 });
+}
+
+function fireTank() {
+  const t = playerTank;
+  if (!t || !t.alive || t.cool > 0 || t.shells <= 0) return;
+  war.fire(t, t.aimDir(new THREE.Vector3()), 0.006);
+  updateHud();
 }
 
 function updateWeapon(dt) {
@@ -1168,15 +1724,19 @@ function updateWeapon(dt) {
   const sway = Math.sin(performance.now() * 0.0016) * 0.004;
   state.raise = Math.max(0, (state.raise || 0) - dt * 3.5);
   const raise = state.raise;
+  // stance and landing feed the gun too: crouch/prone drop it, a landing makes it dip
+  const st = state.stance;
+  const stanceDrop = st === 'crouch' ? 0.012 : st === 'prone' ? 0.035 : 0;
+  const landDip = (p.dip || 0) * 0.55;
   h.position.set(
     base.x + sway + ud.swayX + wbx + swing + recoil * 0.0022,
-    base.y + Math.cos(performance.now() * 0.0013) * 0.003 + ud.swayY + wby - raise * 0.30 + recoilKick * 0.012,
+    base.y + Math.cos(performance.now() * 0.0013) * 0.003 + ud.swayY + wby - raise * 0.30 + recoilKick * 0.012 - stanceDrop + landDip,
     base.z + recoilKick * 0.055
   );
   h.rotation.set(
-    br.x - recoilKick * 0.16 + raise * 0.55,
-    br.y + ud.swayY * 2.4 + swing * 1.3,
-    br.z + wbx * 1.6 + ud.swayX * 1.2 + swing * 2.4
+    br.x - recoilKick * 0.16 + raise * 0.55 + sp * 0.10 - landDip * 1.6,
+    br.y + ud.swayY * 2.4 + swing * 1.3 - sp * 0.18,
+    br.z + wbx * 1.6 + ud.swayX * 1.2 + swing * 2.4 + sp * 0.10
   );
   // aim down the sights: bring the weapon to the middle and shrink the sway to nothing
   const ud2 = weaponRig.userData;
@@ -1194,7 +1754,11 @@ function updateWeapon(dt) {
   const sc = $('scope');
   if (sc) sc.classList.toggle('on', aimHeld && aa > 0.55 && state.phase === 'play');
   weaponRig.userData.flashLight.intensity *= 0.72;
-  if (!window.__holdFlash) muzzle.material.opacity *= 0.55;
+  if (!window.__holdFlash) {
+    muzzle.material.opacity *= 0.55;
+    const f2 = ud.flash2;
+    if (f2) { f2.material.opacity *= 0.45; f2.position.copy(muzzle.position); }
+  }
   if (muzzle.material.opacity < 0.02) muzzle.material.opacity = 0;
 
   const ch = $('crosshair');
@@ -1214,9 +1778,15 @@ function updateTracers(dt) {
 function simulate(dt) {
   state.frames = (state.frames || 0) + 1;
   if (state.phase === 'play') {
-    movePlayer(dt);
-    if (mouseDown) shoot(performance.now());
-    bots.update(dt, player.pos, state.phase === 'play');
+    if (state.mode === 'war') {
+      moveTank(dt);
+      if (war) { war.update(dt, playerTank); }
+      if (mouseDown) shoot(performance.now());
+    } else {
+      movePlayer(dt);
+      if (mouseDown) shoot(performance.now());
+      bots.update(dt, player.pos, state.phase === 'play');
+    }
     if (net && net.ws && net.ws.readyState === 1) net.sendPos(player.pos.x, player.pos.y, player.pos.z, player.yaw);
     for (const r of remotes.values()) { r.mixer.update(dt); }
     state.timeLeft -= dt;
@@ -1229,11 +1799,12 @@ function simulate(dt) {
 
 function loop() {
   requestAnimationFrame(loop);
+  if (state.freeze) { clock.getDelta(); return; }   // a manual render is on screen (screenshots)
   const dt = Math.min(clock.getDelta(), 0.05);
   simulate(dt);
   renderer.autoClear = true;
   renderer.render(scene, camera);
-  if (state.phase === 'play') {
+  if (state.phase === 'play' && state.mode !== 'war') {
     renderer.autoClear = false;
     renderer.clearDepth();
     renderer.render(weaponScene, weaponCam);

@@ -195,8 +195,14 @@ body.touch #bottomLeft{bottom:calc(196px + var(--cb))}
 #scopeRet{position:absolute;left:50%;top:50%;width:11vmin;height:11vmin;margin:-5.5vmin 0 0 -5.5vmin;
   object-fit:contain;opacity:.95;filter:drop-shadow(0 0 2px #000)}
 #settings{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:40;width:min(560px,86%);
+  max-height:88vh;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;
   background:rgba(10,14,18,.94);border:1px solid rgba(255,255,255,.16);border-radius:14px;padding:14px 16px 16px;
-  color:#e8eef4;font-family:'Cairo',sans-serif;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+  color:#e8eef4;font-family:'Cairo',sans-serif;box-shadow:0 20px 60px rgba(0,0,0,.6);
+  /* #hud turns pointer events off; the panel is inside it, so it has to turn them back on
+     for itself and every control in it, or the chips and sliders are dead to the touch */
+  pointer-events:auto;touch-action:auto}
+#settings *{pointer-events:auto}
+#setExit{border-color:rgba(255,120,90,.6);background:rgba(255,90,60,.22);margin-inline-end:auto}
 #settings.hidden{display:none}
 .setHead{display:flex;align-items:center;justify-content:space-between;font-weight:700;font-size:17px;margin-bottom:10px}
 #setClose{background:none;border:0;color:#cfd8e0;font-size:20px;padding:0 6px}
@@ -212,6 +218,21 @@ body.touch #bottomLeft{bottom:calc(196px + var(--cb))}
 .setBtns button{padding:10px 18px;border-radius:10px;border:1px solid rgba(255,255,255,.2);
   background:rgba(255,255,255,.07);color:#e8eef4;font-family:'Cairo',sans-serif;font-size:15px}
 #setDone{border-color:#ff8a2f;background:rgba(255,122,47,.3)}
+
+/* ---------------- voice chat ---------------- */
+#micWrap{position:absolute;left:calc(12px + var(--cl));top:calc(150px + var(--sat));z-index:26;display:flex;align-items:center;gap:8px;pointer-events:auto}
+#micWrap.hidden{display:none}
+#btnMic{width:52px;height:52px;border-radius:50%;border:1px solid rgba(255,255,255,.35);padding:0;display:grid;place-items:center;
+  background:radial-gradient(circle at 50% 42%,rgba(255,255,255,.14),rgba(255,255,255,.05));color:#eaf4ff;touch-action:manipulation}
+#btnMic .bi{width:26px;height:26px;object-fit:contain;pointer-events:none;filter:drop-shadow(0 1px 2px rgba(0,0,0,.6))}
+#btnMic.live{border-color:#41d17a;background:radial-gradient(circle at 50% 42%,rgba(65,209,122,.55),rgba(30,140,80,.35));
+  box-shadow:0 0 0 0 rgba(65,209,122,.7);animation:micPulse 1.6s infinite}
+@keyframes micPulse{0%{box-shadow:0 0 0 0 rgba(65,209,122,.55)}70%{box-shadow:0 0 0 12px rgba(65,209,122,0)}100%{box-shadow:0 0 0 0 rgba(65,209,122,0)}}
+#btnMic.muted{border-color:rgba(255,255,255,.3);opacity:.75}
+#micStat{font-family:'Cairo',sans-serif;font-size:13px;padding:4px 9px;border-radius:9px;background:rgba(6,10,14,.62);
+  color:#cfd8e0;border:1px solid rgba(255,255,255,.14);white-space:nowrap}
+#micStat.live{color:#9df0bf;border-color:rgba(65,209,122,.5)}
+#micStat.warn{color:#ffcf8a;border-color:rgba(255,170,60,.5)}
 
 /* the fire buttons are painted only: the canvas reads the touch so one thumb can fire and turn */
 #btnFire,#btnAim{pointer-events:none}
@@ -239,3 +260,14 @@ body.touch #bottomLeft{bottom:calc(196px + var(--cb))}
 .tbtn .bi.prone{transform:rotate(90deg)}
 #btnFire .bi{width:62%;height:62%}
 #btnAim .bi{width:58%;height:58%}
+
+/* war mode: the tank button sits under the solo button, in its own colour */
+.big.war{background:linear-gradient(180deg,#7ea36b,#4d6b3c);color:#0d1408;margin-top:8px}
+#statLbl{opacity:.9}
+
+/* map picker */
+#mapPick{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:8px 0 10px}
+.mapBtn{padding:11px 8px;border:1px solid rgba(255,180,120,.45);border-radius:11px;background:rgba(24,18,14,.85);
+  color:#ffdcbb;font-size:14px;font-weight:600;font-family:inherit}
+.mapBtn:active{transform:translateY(1px)}
+.mapBtn.war{border-color:rgba(150,200,120,.6);color:#d6f0c2;background:rgba(18,26,14,.85)}

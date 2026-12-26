@@ -73,6 +73,16 @@ Every file below was downloaded from the URL shown, under the licence shown.
 - `models/*.glb` for Poly Haven entries are the downloaded `.gltf` + textures packed into one GLB and resized to 512px WebP at build time (no repaint, no added geometry).
 - `tex/*.jpg` are the downloaded Poly Haven textures resized to 512px.
 
+## War mode: tanks and flags
+| Asset | Version | Licence | Source |
+| --- | --- | --- | --- |
+| Animated Tanks (tank-a, tank-b) | Quaternius pack | CC0 1.0 | https://quaternius.com/packs/animatedtanks.html |
+| Flag of Egypt / Flag of Argentina | flagcdn w640 | Public domain (flag artwork from Wikimedia Commons) | https://flagcdn.com/w640/eg.png , https://flagcdn.com/w640/ar.png |
+
+The tanks keep their original geometry and animations (track roll, forward, back, turn); they are
+re-compressed to GLB only. The flags are used unmodified as textures on the base flag poles and on
+each tank's own flag.
+
 ## Attribution (CC BY 3.0)
 
 The five on-screen button icons under `ui/btn/` come from game-icons.net and are licensed

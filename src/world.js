@@ -34,6 +34,10 @@ const MODELS = {
   containerGreen: 'models/container-green.glb',
   containerBlue: 'models/container-blue.glb',
   grenade: 'models/grenade.glb',
+  sandbag: 'models/prop-sandbag.glb',
+  fortWall: 'models/fort-wall.glb',
+  tankA: 'models/tank-a.glb',
+  tankB: 'models/tank-b.glb',
 };
 
 export const SPAWNS = [
@@ -72,6 +76,9 @@ export async function loadAssets(onProgress) {
   tex.concreteD = await loadTex('tex/concrete_diffuse.jpg', true);
   tex.concreteN = await loadTex('tex/concrete_nor_gl.jpg', false);
   tex.concreteR = await loadTex('tex/concrete_rough.jpg', false);
+  tex.flagEG = await loadTex('tex/flags/egypt.png', true);
+  tex.flagAR = await loadTex('tex/flags/argentina.png', true);
+  for (const f of [tex.flagEG, tex.flagAR]) if (f) f.wrapS = f.wrapT = THREE.ClampToEdgeWrapping;
   const hdri = await new Promise(r => new RGBELoader().load(A + 'sky/sky-1k.hdr',
     t => { t.mapping = THREE.EquirectangularReflectionMapping; r(t); }, undefined, () => r(null)));
   return { gltf: out, tex, hdri };
@@ -110,13 +117,13 @@ function place(src, { x, y, z, ry = 0, size = null, yAlign = 'bottom', stretch =
   return o;
 }
 
-function ground(size, tex, quality) {
+function ground(size, tex, quality, tint = 0xa8a49e) {
   const g = new THREE.PlaneGeometry(size, size, 1, 1);
   g.rotateZ(0.41);
   const rep = 17.3;
   const m = new THREE.MeshStandardMaterial({
     map: tex.groundD, normalMap: tex.groundN, roughnessMap: tex.groundR,
-    roughness: 1, metalness: 0, color: 0xa8a49e,
+    roughness: 1, metalness: 0, color: tint,
   });
   const aniso = quality && quality.low ? 2 : 8;
   for (const t of [m.map, m.normalMap, m.roughnessMap]) if (t) { t.repeat.set(rep, rep); t.anisotropy = aniso; t.needsUpdate = true; }
@@ -142,21 +149,23 @@ function ground(size, tex, quality) {
 
 export function buildWorld(scene, assets, renderer, quality) {
   const low = !!(quality && quality.low);   // weak-phone profile: fewer lights, props, effects
+  const S = scene.isScene ? scene : null;   // a plain Group means the caller owns background/fog
   const { gltf, tex, hdri } = assets;
   const statics = [];
   const containers0mark = (arr) => { arr.forEach(c => { if (c) c.__isContainer = true; }); return arr; };
   const add = o => { scene.add(o); o.traverse(n => { if (n.isMesh) statics.push(n); }); return o; };
 
   // ---- sky + light
-  if (hdri) {
-    scene.background = hdri;
-    scene.backgroundIntensity = 0.34;
-    scene.environment = hdri;
-    scene.environmentIntensity = 0.55;
-  } else {
-    scene.background = new THREE.Color(0x2a2b33);
+  if (hdri && S) {
+    S.background = hdri;
+    S.backgroundIntensity = 0.34;
+    S.environment = hdri;
+    S.environmentIntensity = 0.55;
+  } else if (S) {
+    S.background = new THREE.Color(0x2a2b33);
   }
-  scene.fog = new THREE.Fog(0x4a3d33, 34, 120);
+  const fog = new THREE.Fog(0x4a3d33, 34, 120);
+  if (S) S.fog = fog;
 
   const sun = new THREE.DirectionalLight(0xffb070, 3.1);
   sun.position.set(-38, 26, 20);
@@ -306,5 +315,342 @@ export function buildWorld(scene, assets, renderer, quality) {
     }
   }
 
-  return { statics, sun, groundMesh: g };
+  return { statics, sun, groundMesh: g, fog, env: hdri };
+}
+
+/** flag on a pole: the two sides are Egypt and Argentina, so each base carries its flag */
+function flagPole(tex, x, z, h = 9) {
+  const g = new THREE.Group();
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, h, 8),
+    new THREE.MeshStandardMaterial({ color: 0xb9bec4, roughness: 0.45, metalness: 0.75 }));
+  pole.position.y = h / 2;
+  pole.castShadow = true;
+  g.add(pole);
+  if (tex) {
+    const cloth = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 2.2, 12, 6),
+      new THREE.MeshStandardMaterial({ map: tex, side: THREE.DoubleSide, roughness: 0.9, metalness: 0 }));
+    cloth.position.set(1.75, h - 1.5, 0);
+    cloth.castShadow = true;
+    g.add(cloth);
+    g.userData.cloth = cloth;
+  }
+  g.position.set(x, 0, z);
+  return g;
+}
+
+/** WAR MAP — an open desert field, a base at each end, cover in the middle. */
+export function buildWarWorld(root, assets, renderer, quality) {
+  const low = !!(quality && quality.low);
+  const S = root.isScene ? root : null;
+  const { gltf, tex, hdri } = assets;
+  const statics = [];
+  const add = o => { root.add(o); o.traverse(n => { if (n.isMesh) statics.push(n); }); return o; };
+
+  if (hdri && S) {
+    S.background = hdri;
+    S.backgroundIntensity = 0.30;
+    S.environment = hdri;
+    S.environmentIntensity = 0.50;
+  } else if (S) S.background = new THREE.Color(0x6d5a3c);
+  const fog = new THREE.Fog(0x9c8258, 70, 230);
+  if (S) S.fog = fog;
+
+  const sun = new THREE.DirectionalLight(0xffd0a0, 3.4);
+  sun.position.set(52, 40, -34);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(low ? 512 : 1024, low ? 512 : 1024);
+  const d = 80;
+  sun.shadow.camera.left = -d; sun.shadow.camera.right = d;
+  sun.shadow.camera.top = d; sun.shadow.camera.bottom = -d;
+  sun.shadow.camera.near = 1; sun.shadow.camera.far = 240;
+  sun.shadow.bias = -0.0009;
+  sun.shadow.normalBias = 0.04;
+  sun.shadow.camera.updateProjectionMatrix();
+  root.add(sun);
+  root.add(new THREE.HemisphereLight(0xc9d8f0, 0x8a6a3c, low ? 1.15 : 0.9));
+
+  // ---- desert floor: the downloaded ground texture tinted sand, plus the asphalt overlay for grit
+  const G = 170;
+  const g = ground(G, tex, quality, 0xd9b487);
+  root.add(g); statics.push(g);
+  g.children.forEach(c => { if (c.isMesh) c.raycast = () => {}; });
+
+  // ---- the two bases (south = Egypt, north = Argentina)
+  const flags = [];
+  for (const [z, flagTex, side] of [[56, tex.flagEG, 0], [-56, tex.flagAR, 1]]) {
+    const f = flagPole(flagTex, side ? -13 : 13, z + (side ? -8 : 8), 9.5);
+    add(f);
+    flags.push(f);
+    // sandbag ring and a wall of fort pieces shielding the spawn
+    for (let i = -4; i <= 4; i++) {
+      if (Math.abs(i) < 2) continue;             // a gap to drive through
+      const x = i * 5.2;
+      const zz = z + (side ? -11 : 11);
+      if (gltf.barrier) add(place(i % 2 ? gltf.barrier : gltf.barrier2, { x, y: 0, z: zz, ry: side ? 0 : Math.PI, size: 4.6 }));
+      if (gltf.propSandbag || gltf.sandbag) add(place(gltf.sandbag || gltf.propSandbag, { x: x + 2.2, y: 0, z: zz + (side ? -1 : 1), ry: 0.2, size: 1.6 }));
+    }
+    if (gltf.fortWall) for (let i = -3; i <= 3; i++) {
+      if (Math.abs(i) < 2) continue;
+      add(place(gltf.fortWall, { x: i * 9.5, y: 0, z: z + (side ? -20 : 20), ry: side ? 0 : Math.PI, size: 8.5 }));
+    }
+  }
+
+  // ---- midfield cover: container clusters, crates, barrels, a fenced compound
+  const containers = [gltf.containerRed, gltf.containerGreen, gltf.containerBlue];
+  const cluster = (x, z, ry, n = 2, level = 1) => {
+    for (let l = 0; l < level; l++) for (let i = 0; i < n; i++) {
+      const o = place(containers[(i + l) % 3], { x: x + i * 6.2 * Math.cos(ry), y: l * 2.6, z: z - i * 6.2 * Math.sin(ry), ry, size: 6.15 });
+      o.traverse(nn => { if (nn.isMesh && nn.material) { nn.material.color.multiplyScalar(0.5 + Math.random() * 0.2); nn.material.metalness = 0.2; } });
+      add(o);
+    }
+  };
+  cluster(-22, 18, 0, 2, 1);
+  cluster(20, 12, Math.PI / 2, 2, 1);
+  cluster(-16, -20, 0, 3, 1);
+  cluster(24, -26, Math.PI / 2, 2, 1);
+  cluster(2, 0, Math.PI / 2, 2, 1);
+
+  const mid = [
+    [gltf.barrier, -6, 26, 0.2, 2.4], [gltf.barrier2, 6, 24, -0.3, 2.4],
+    [gltf.barrier, -10, -6, 1.1, 2.4], [gltf.barrier2, 12, -8, -1.0, 2.4],
+    [gltf.barrier, 30, 34, 0.5, 2.4], [gltf.barrier2, -30, 30, -0.5, 2.4],
+    [gltf.crate, -3, 34, 0.3, 1.3], [gltf.crateOld, -4.3, 34.5, -0.4, 1.3],
+    [gltf.crate, 15, 30, 0.8, 1.3], [gltf.crateOld, 16.2, 29.4, 0.2, 1.3],
+    [gltf.barrel, 8, 40, 0, 0.66], [gltf.barrel3, 8.8, 40.5, 0, 0.66], [gltf.barrel, -8, 42, 0, 0.66],
+    [gltf.barrel3, -34, -12, 0, 0.66], [gltf.barrel, 34, 6, 0, 0.66],
+    [gltf.jerrycan, -14, 44, 0.4, 0.55], [gltf.jerrycan, 20, 44, 1.1, 0.55],
+    [gltf.ammoBox, 4, 46, 0.7, 0.65], [gltf.ammoBox, -4, 46.4, 0.2, 0.65],
+    [gltf.ammoBox, 6, -44, 0.7, 0.65], [gltf.ammoBox, -6, -44.4, 0.2, 0.65],
+  ];
+  let ci = 0;
+  for (const [m, x, z, ry, s] of mid) {
+    if (!m) continue;
+    if (low && (ci++ % 2)) continue;
+    add(place(m, { x, y: 0, z, ry, size: s }));
+  }
+  // a chain-link compound wall on the east side, and pipes on the west
+  if (gltf.chainlink) for (let i = -2; i <= 2; i++) add(place(gltf.chainlink, { x: 40, y: 0, z: i * 8, ry: Math.PI / 2, size: 8 }));
+  if (gltf.pipes) { add(place(gltf.pipes, { x: -40, y: 0, z: -4, ry: Math.PI / 2, size: 7 })); add(place(gltf.pipes, { x: 40, y: 0, z: -30, ry: -Math.PI / 2, size: 6 })); }
+  if (gltf.lamp) for (const [x, z] of [[-14, 30], [14, -30], [-38, -34], [38, 30]]) add(place(gltf.lamp, { x, y: 0, z, ry: 0, size: 5.4 }));
+
+  for (const m of statics) {
+    if (m.geometry && !m.geometry.boundsTree) {
+      try { m.geometry.computeBoundsTree(); } catch (e) { /* non-indexed fallback */ }
+    }
+  }
+
+  return { statics, sun, groundMesh: g, fog, env: hdri, flags, bases: [{ z: 52, team: 0 }, { z: -54, team: 1 }] };
+}
+
+// ------------------------------------------------------------------ the map set
+// Each map is the same downloaded prop kit rearranged, with its own palette, ground
+// tint and light: that is what makes the layouts read as different places without
+// adding megabytes to the download.
+export const MAPS = [
+  { id: 'yard',      name: 'ساحة الحاويات', kind: 'yard' },
+  { id: 'warehouse', name: 'المستودع',      kind: 'map' },
+  { id: 'market',    name: 'السوق القديم',   kind: 'map' },
+  { id: 'port',      name: 'الميناء',        kind: 'map' },
+  { id: 'fort',      name: 'القلعة',         kind: 'map' },
+  { id: 'war',       name: 'حرب الدبابات',   kind: 'war' },
+];
+
+const PALETTE = {
+  // sky/fog/sun per map: the place has to read differently at a glance, not just in the layout
+  warehouse: { sky: 0x121a26, fog: [0x141c28, 12, 88], sun: [0xb6cbe8, 2.1], hemi: [0x4a5d78, 0x1a140e, 1.9], ground: 0x7b7f83, night: true,  bg: 0.12, envI: 0.35, spawn: [0, 0, 32, 0] },
+  market:    { sky: 0x7a4222, fog: [0x6b3a1e, 22, 96], sun: [0xff9a4a, 2.4],  hemi: [0xd8a878, 0x3a2a1c, 0.8],  ground: 0xb08a5c, night: false, bg: 0.20, envI: 0.35, spawn: [0, 0, 30, 0] },
+  port:      { sky: 0x9fb6cc, fog: [0x9db2c6, 40, 155], sun: [0xffe0bc, 3.0], hemi: [0xc4d6ea, 0x4a4030, 0.95], ground: 0x8f8f88, night: false, bg: 0.26, envI: 0.45, spawn: [0, 0, 34, 0] },
+  fort:      { sky: 0xc4d6e8, fog: [0xd6c6a4, 55, 190], sun: [0xfff4dc, 4.2], hemi: [0xd6e4f5, 0x8a6a3c, 0.85], ground: 0xd2ab7c, night: false, bg: 0.30, envI: 0.50, spawn: [0, 0, 26, 0] },
+};
+
+/** maps 3..6: same yard footprint, four different places */
+export function buildMapWorld(root, assets, renderer, quality, id) {
+  const low = !!(quality && quality.low);
+  const S = root.isScene ? root : null;
+  const P = PALETTE[id] || PALETTE.market;
+  const { gltf, tex, hdri } = assets;
+  const statics = [];
+  const add = o => { root.add(o); o.traverse(n => { if (n.isMesh) statics.push(n); }); return o; };
+
+  if (S) {
+    // the sky colour is the map's own; the HDRI only lights it (a night yard lit by a sunset
+    // HDRI reads as daytime no matter what the lamps do)
+    S.background = new THREE.Color(P.sky);
+    if (hdri) { S.environment = hdri; S.environmentIntensity = P.envI; }
+  }
+  const fog = new THREE.Fog(P.fog[0], P.fog[1], P.fog[2]);
+  if (S) S.fog = fog;
+
+  const sun = new THREE.DirectionalLight(P.sun[0], P.sun[1]);
+  sun.position.set(P.night ? -30 : -38, P.night ? 40 : 26, 20);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(low ? 512 : 1024, low ? 512 : 1024);
+  const d = 46;
+  sun.shadow.camera.left = -d; sun.shadow.camera.right = d;
+  sun.shadow.camera.top = d; sun.shadow.camera.bottom = -d;
+  sun.shadow.camera.near = 1; sun.shadow.camera.far = 150;
+  sun.shadow.bias = -0.0009;
+  sun.shadow.normalBias = 0.03;
+  sun.shadow.camera.updateProjectionMatrix();
+  root.add(sun);
+  root.add(new THREE.HemisphereLight(P.hemi[0], P.hemi[1], P.hemi[2]));
+
+  const G = 84;
+  const g = ground(G, tex, quality, P.ground);
+  root.add(g); statics.push(g);
+  g.children.forEach(c => { if (c.isMesh) c.raycast = () => {}; });
+
+  const CL = 6.15;
+  const cont = [gltf.containerRed, gltf.containerGreen, gltf.containerBlue];
+  const placed = [];      // cover: what the spawn should look at
+  const blockers = [];    // everything solid, poles included: what the spawn must not stand in
+  const box = (m, x, z, ry, size, y = 0) => {
+    if (!m) return;
+    blockers.push([x, z]);
+    if (m !== gltf.lamp && m !== gltf.pipes && m !== gltf.wallLamp) placed.push([x, z]);
+    add(place(m, { x, y, z, ry, size }));
+  };
+
+  // deterministic scatter: the same map every time he loads it
+  let seed = 987654321;
+  const rnd = () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
+  const pick = arr => arr[Math.floor(rnd() * arr.length)];
+  const SMALL = [gltf.crate, gltf.crateOld, gltf.barrel, gltf.barrel3, gltf.jerrycan, gltf.ammoBox, gltf.sandbag];
+  const smallSize = m => (m === gltf.jerrycan ? 0.55 : (m === gltf.ammoBox ? 0.6 : (m === gltf.barrel || m === gltf.barrel3 ? 0.64 : (m === gltf.sandbag ? 1.7 : 1.25))));
+  // a run of props along a line: rows of containers, fences, barriers
+  const run = (m, x0, z0, x1, z1, n, ry, size, level = 0) => {
+    for (let i = 0; i < n; i++) {
+      const t = n === 1 ? 0.5 : i / (n - 1);
+      box(m, x0 + (x1 - x0) * t, z0 + (z1 - z0) * t, ry, size, level);
+    }
+  };
+  // a scatter of small cover, kept inside the yard and out of the spawn lanes
+  const scatter = (n, xr, zr, avoid = []) => {
+    for (let i = 0; i < n; i++) {
+      const x = xr[0] + rnd() * (xr[1] - xr[0]);
+      const z = zr[0] + rnd() * (zr[1] - zr[0]);
+      if (avoid.some(a => Math.hypot(x - a[0], z - a[1]) < a[2])) continue;
+      box(pick(SMALL), x, z, rnd() * 6.28, smallSize(pick(SMALL)));
+    }
+  };
+
+  if (id === 'warehouse') {
+    // five long container rows, tight alleys, chain-link at both ends, lamps down the middle
+    for (let row = 0; row < 5; row++) {
+      const z = -24 + row * 12;
+      for (let i = -4; i <= 4; i++) {
+        if (row % 2 === 1 && Math.abs(i) === 1) continue;           // a door between rows
+        box(cont[(row * 3 + i + 9) % 3], i * CL, z, 0, CL);
+        if (row === 0 || row === 3) box(cont[(row + i + 7) % 3], i * CL, z, 0, CL, 2.6);
+      }
+    }
+    run(gltf.chainlink, -27, -30, 27, -30, 7, 0, 8);
+    run(gltf.chainlink, -27, 30, 27, 30, 7, 0, 8);
+    run(gltf.chainlink, -27, -18, -27, 18, 5, Math.PI / 2, 8);
+    run(gltf.chainlink, 27, -18, 27, 18, 5, Math.PI / 2, 8);
+    for (const [x, z] of [[-4, 0], [4, 0], [-4, -12], [4, 12], [-4, 24], [4, -24]]) box(gltf.lamp, x, z, 0, 5.6);
+    for (const [x, z] of [[-4, 0], [4, 0], [-4, -12], [4, 12], [-4, 24], [4, -24], [-18, 6], [18, -6]]) {
+      const pl = new THREE.PointLight(0xffc98a, low ? 24 : 18, 32, 2.0);
+      pl.position.set(x, 5.2, z);
+      root.add(pl);
+    }
+    scatter(26, [-25, 25], [-30, 30], [[0, 30, 6], [0, -30, 6]]);
+    run(gltf.barrier, -20, 6, 20, 6, 5, 0, 2.3);
+    run(gltf.barrier2, -20, -6, 20, -6, 5, Math.PI, 2.3);
+    for (let i = 0; i < 5; i++) box(gltf.pipes, -22 + i * 11, 30, Math.PI / 2, 5.6);
+  } else if (id === 'market') {
+    // a courtyard of stalls in a broken spiral, walls of fort pieces on three sides
+    const R = [];
+    for (let i = 0; i < 34; i++) { const a = i * 0.40, r = 4 + i * 0.80; R.push([Math.cos(a) * r, Math.sin(a) * r]); }
+    R.forEach(([x, z], i) => {
+      if (i % 4 === 0) box(gltf.barrier, x, z, i * 0.7, 2.3);
+      else if (i % 4 === 1) box(i % 8 === 1 ? gltf.crate : gltf.crateOld, x, z, i * 0.9, 1.28);
+      else if (i % 4 === 2) box(cont[i % 3], x, z, i * 0.6, CL);
+      else box(i % 8 === 3 ? gltf.barrel : gltf.barrel3, x, z, 0, 0.64);
+    });
+    run(gltf.fortWall, -27, -30, 27, -30, 7, 0, 8.3);
+    run(gltf.fortWall, -27, 30, 27, 30, 7, Math.PI, 8.3);
+    run(gltf.fortWall, -30, -22, -30, 22, 6, Math.PI / 2, 8.3);
+    run(gltf.fortWall, 30, -22, 30, 22, 6, -Math.PI / 2, 8.3);
+    for (let i = 0; i < 4; i++) box(gltf.pipes, -14 + i * 9, 20, 0.4, 5.4);
+    for (const [x, z] of [[-18, 8], [18, -8], [0, 26], [0, -26]]) box(gltf.lamp, x, z, 0, 5.4);
+    scatter(34, [-26, 26], [-27, 27], [[0, 30, 5]]);
+    run(gltf.sandbag, -8, 12, 8, 12, 7, 0, 1.7);
+    // the middle of the courtyard is a stall block, not empty ground: from spawn the
+    // eye has to land on cover at every distance
+    box(cont[0], 0, 0, 0.3, CL);
+    box(cont[1], 2.4, 3.4, 1.5, CL);
+    box(cont[2], -3.6, 1.2, -0.6, CL);
+    for (let i = 0; i < 8; i++) {
+      const a = i * 0.78;
+      box(i % 3 === 0 ? gltf.barrel : (i % 3 === 1 ? gltf.crate : gltf.crateOld), Math.cos(a) * 2.6, Math.sin(a) * 2.6, a, i % 3 === 1 ? 1.25 : 0.64);
+    }
+    for (let i = 0; i < 6; i++) box(i % 2 ? gltf.jerrycan : gltf.ammoBox, -6 + i * 2.4, -5.5 + (i % 3) * 1.6, i * 0.5, 0.58);
+  } else if (id === 'port') {
+    // five long rows of containers along X with wide vehicle lanes, fences and cargo at the ends
+    for (let row = 0; row < 5; row++) {
+      const z = -26 + row * 13;
+      for (let i = -5; i <= 5; i++) {
+        if (row === 2 && Math.abs(i) < 2) continue;                 // a gap to drive through
+        box(cont[(row * 2 + i + 10) % 3], i * CL, z, 0, CL);
+        if (row % 2 === 0) box(cont[(row + i + 11) % 3], i * CL, z, 0, CL, 2.6);
+      }
+    }
+    run(gltf.chainlink, -32, -32, 32, -32, 8, 0, 8);
+    run(gltf.chainlink, -32, 32, 32, 32, 8, 0, 8);
+    for (const [x, z] of [[-30, 7], [30, -7], [-30, -20], [30, 20], [-14, 0], [14, 0]]) box(gltf.pipes, x, z, Math.PI / 2, 6.2);
+    for (const [x, z] of [[-8, 0], [8, 0], [0, 20], [0, -20], [-24, 24], [24, -24]]) box(gltf.lamp, x, z, 0, 5.6);
+    run(gltf.barrier, -24, 24, 24, 24, 7, 0, 2.3);
+    run(gltf.barrier2, -24, -24, 24, -24, 7, Math.PI, 2.3);
+    scatter(30, [-31, 31], [-31, 31], [[0, 32, 6]]);
+  } else if (id === 'fort') {
+    // a walled compound with two gates, sandbag nests in the corners, cargo inside
+    run(gltf.fortWall, -33, -31, 33, -31, 8, 0, 8.4);
+    run(gltf.fortWall, -33, 31, 33, 31, 8, Math.PI, 8.4);
+    run(gltf.fortWall, -31, -22, -31, 22, 6, Math.PI / 2, 8.4);
+    run(gltf.fortWall, 31, -22, 31, 22, 6, -Math.PI / 2, 8.4);
+    for (const [x, z] of [[-20, -18], [20, -18], [-20, 18], [20, 18]]) {
+      for (let i = -2; i <= 2; i++) box(i % 2 ? gltf.sandbag : gltf.barrier2, x + i * 2.5, z + (i % 2 ? 1.2 : -1.2), 0, i % 2 ? 1.8 : 2.2);
+      for (let i = -1; i <= 1; i++) box(gltf.sandbag, x + i * 2.4, z + 3.4, 0, 1.8);
+    }
+    for (let i = 0; i < 6; i++) box(cont[i % 3], -15 + i * 6.1, 0, i * 0.35, CL);
+    for (let i = 0; i < 3; i++) box(cont[i % 3], -12 + i * 12, -8, Math.PI / 2, CL);
+    for (const [x, z] of [[-24, 0], [24, 0], [0, -24], [0, 24], [-12, 12], [12, -12]]) box(gltf.lamp, x, z, 0, 5.4);
+    scatter(30, [-28, 28], [-28, 28], [[0, 30, 6]]);
+    run(gltf.jerrycan, -6, 14, 6, 14, 5, 0.4, 0.55);
+  }
+
+  for (const m of statics) {
+    if (m.geometry && !m.geometry.boundsTree) {
+      try { m.geometry.computeBoundsTree(); } catch (e) { /* non-indexed fallback */ }
+    }
+  }
+  // Pick the spawn by looking through it: stand clear of every prop, then choose the
+  // facing that sees the most cover down a lane (a clear point facing empty ground is
+  // exactly what made these maps read as plains).
+  let best = { x: 0, z: 24, yaw: 0, score: -1e9 };
+  for (let r = 26; r >= 12; r -= 2) {
+    for (let a = 0; a < Math.PI * 2; a += Math.PI / 16) {
+      const x = Math.sin(a) * r, z = Math.cos(a) * r;
+      let clear = 1e9;
+      for (const [bx, bz] of blockers) { const dd = Math.hypot(bx - x, bz - z); if (dd < clear) clear = dd; }
+      if (clear < 5.5) continue;
+      for (let y = 0; y < Math.PI * 2; y += Math.PI / 12) {
+        const fx = -Math.sin(y), fz = -Math.cos(y);
+        let score = 0, blocked = 0;
+        for (const [px, pz] of placed) {
+          const dx = px - x, dz = pz - z, d = Math.hypot(dx, dz);
+          if (d > 36 || d < 0.5) continue;
+          const dot = (dx * fx + dz * fz) / d;
+          if (dot > 0.55) score += 1 / (1 + d * 0.10);
+          if (d < 7 && dot > 0.35) blocked += 1;
+        }
+        const total = score - blocked * 2.5 - (r < 16 ? 1.5 : 0);
+        if (total > best.score) best = { x, z, yaw: y, score: total };
+      }
+    }
+    if (best.score > 2.2) break;
+  }
+  const spawn = [best.x, 0, best.z, best.yaw];
+  return { statics, sun, groundMesh: g, fog, env: hdri, sky: new THREE.Color(P.sky), envI: P.envI, spawn };
 }
