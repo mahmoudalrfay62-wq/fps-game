@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>DUST — شوتر منظور أول</title>
+<link rel="stylesheet" href="./src/style.css">
+<script type="importmap">
+{"imports":{
+  "three":"./assets/lib/three.module.js",
+  "three/addons/":"./assets/lib/jsm/",
+  "three-mesh-bvh":"./assets/lib/three-mesh-bvh.js"
+}}
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<!-- ======================= HUD ======================= -->
+<div id="hud" class="hidden">
+  <div id="vignette"></div>
+  <div id="dmgFlash"></div>
+
+  <div id="topbar">
+    <div id="scoreBox" dir="ltr"><span id="scoreYou">0</span><span class="sep">:</span><span id="scoreThem">0</span><span class="lbl">أنت / الأعداء</span></div>
+    <div id="timer">05:00</div>
+  </div>
+
+  <div id="killfeed"></div>
+
+  <div id="crosshair"><img id="chImg" src="./assets/ui/crosshair/crosshair-026.png" alt=""></div>
+  <div id="hitmarker"><img src="./assets/ui/crosshair/crosshair-036.png" alt=""></div>
+
+  <div id="bottomLeft">
+    <div class="statRow"><span class="statLbl">صحة</span><span id="hpVal">100</span></div>
+    <div class="bar"><i id="hpBar"></i></div>
+  </div>
+
+  <div id="bottomRight"><div id="ammoScrim"></div>
+    <div id="ammoBig"><span id="ammoMag">30</span><span id="ammoSlash">/</span><span id="ammoRes">90</span></div>
+    <div id="wname">MPX</div>
+  </div>
+
+  <div id="reloadHint" class="hidden">إعادة تعبئة…</div>
+</div>
+
+<!-- ======================= MENU ======================= -->
+<div id="menu">
+  <div id="menuBg"></div>
+  <div class="menuCard">
+    <h1>DUST<span>.</span></h1>
+    <p class="tag">شوتر منظور أول — ساحة حاويات</p>
+    <button id="btnSolo" class="big">العب لوحدك مع البوتات</button>
+    <div class="roomsHead">
+      <span>أو ادخل غرفة مفتوحة مع صاحبك</span>
+      <button id="btnRefresh" class="mini">تحديث</button>
+    </div>
+    <div id="rooms"><div class="roomEmpty">بنحمّل…</div></div>
+    <button id="btnHost" class="ghost">افتح غرفة جديدة</button>
+    <div class="controls">
+      <div><b>WASD</b> حركة</div><div><b>Shift</b> جري</div><div><b>Space</b> نط</div>
+      <div><b>C</b> انخفاض</div><div><b>R</b> تعبئة</div><div><b>1 / 2</b> تبديل سلاح</div>
+      <div><b>Click</b> ضرب</div><div><b>Esc</b> خروج</div>
+    </div>
+    <div id="netStat" class="netstat"></div>
+  </div>
+</div>
+
+<!-- ======================= END SCREEN ======================= -->
+<div id="endScreen" class="hidden">
+  <div class="endCard">
+    <h2 id="endTitle">فزت</h2>
+    <div id="endStats"></div>
+    <button id="btnAgain" class="big">العب تاني</button>
+  </div>
+</div>
+
+<!-- ======================= LOADER ======================= -->
+<div id="loader">
+  <div class="loadBox">
+    <div class="loadTitle">DUST</div>
+    <div class="loadBarWrap"><i id="loadBar"></i></div>
+    <div id="loadTxt">بنحمّل الأصول… 0%</div>
+  </div>
+</div>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
