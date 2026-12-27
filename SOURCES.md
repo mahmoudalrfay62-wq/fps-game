@@ -116,3 +116,10 @@ placeholder mannequins and fake collider shell removed by node name before it wa
 
 The Tokyo Scene page lists the Sketchfab Free Standard licence, not CC BY: it is used inside this
 game only, and the GLB is not redistributed on its own.
+
+## Held weapon (shipping)
+
+`assets/models/animated-rifle.glb` is "Animated Rifle" by teenjust500, downloaded from Sketchfab,
+licence CC BY 4.0. Rifle model by AngelicPitFiend. Meshopt-compressed from the delivered
+`AnimatedRifle_teenjust500.glb` (7,343,836 bytes) to 5,226,944 bytes; geometry, materials and
+textures are unchanged.

@@ -1,0 +1,74 @@
+// First-person viewmodel: the delivered "Animated Rifle" (teenjust500, CC BY 4.0), used as it
+// came. It is a skinned rig whose own camera bone marks the eye, so it is placed by
+// measurement rather than by hardcoded offsets.
+import * as THREE from 'three';
+
+export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
+  const ar = assets.gltf.animRifle;
+  if (!ar) return null;
+  const vm = new THREE.Group();
+  vm.rotation.y = Math.PI + 0.20;                // the model faces +Z, cameras look down -Z
+  const g = skelClone(ar.scene);
+  g.traverse(n => {
+    if (!n.isMesh) return;
+    n.frustumCulled = false;
+    n.castShadow = false;
+    n.receiveShadow = false;
+    n.renderOrder = 10;
+  });
+  vm.add(g);
+  vm.scale.setScalar(0.040);                     // 20.93-unit rifle -> 0.84 m
+  vm.updateMatrixWorld(true);
+  const bb = new THREE.Box3().setFromObject(g);
+  const cWorld = bb.getCenter(new THREE.Vector3());
+  // the box is in world space and g.position is in the rig's own units, so convert before
+  // subtracting: mixing the two is what left the rifle a metre above the eye
+  const c = vm.worldToLocal(cWorld.clone());
+  g.position.sub(c);                             // bind pose centred on the rig origin
+  vm.position.set(0.14, -0.28, -0.80);           // held low-right, muzzle away from the eye
+  rig.add(vm);
+  scene.environment = assets.hdri || null;
+  if ('environmentIntensity' in scene) scene.environmentIntensity = 1.0;
+  for (const h of holders) if (h) h.visible = false;
+
+  const mixer = new THREE.AnimationMixer(g);
+  const find = n => ar.animations.find(c2 => (c2.name || '').endsWith(n));
+  const idleClip = find('Take'), shootClip = find('Shoot'), reloadClip = find('Reload');
+  const idle = idleClip ? mixer.clipAction(idleClip) : null;
+  const toIdle = () => {
+    mixer.stopAllAction();
+    if (!idle) return;
+    idle.reset(); idle.play(); idle.paused = true;
+    mixer.setTime(0.8333);                       // last keyframe of Take = the held pose
+  };
+  toIdle();
+  let shootAct = null;
+  const oneShot = c2 => {
+    if (!c2) return null;
+    const a = mixer.clipAction(c2);
+    a.reset(); a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; a.play();
+    return a;
+  };
+  mixer.addEventListener('finished', e => { if (e.action === shootAct) { shootAct = null; toIdle(); } });
+
+  if (debug) {
+    // where does the model actually land on screen, and does a flat material make it appear?
+    vm.updateMatrixWorld(true);
+    const centre = new THREE.Vector3();
+    new THREE.Box3().setFromObject(g).getCenter(centre);
+    const ndc = centre.clone().project(scene.children.find(o => o.isCamera));
+    console.log('[mm] centre', centre.toArray().map(v => +v.toFixed(2)).join(','),
+      'ndc', ndc.toArray().map(v => +v.toFixed(2)).join(','));
+    g.traverse(n => {
+      if (!n.isMesh) return;
+      n.material = new THREE.MeshBasicMaterial({ color: 0xff2020, wireframe: false });
+    });
+  }
+
+  return {
+    tick: dt => mixer.update(dt),
+    shoot: () => { shootAct = oneShot(shootClip); },
+    reload: () => { oneShot(reloadClip); },
+    group: vm,
+  };
+}

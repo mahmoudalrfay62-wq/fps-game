@@ -7,6 +7,7 @@ import { Sfx } from './sfx.js';
 import { Net } from './net.js';
 import { Lan } from './rtc.js';
 import { clone as skelClone } from 'three/addons/utils/SkeletonUtils.js';
+import { attachRifle } from './rifle.js';
 
 const $ = id => document.getElementById(id);
 const W = () => WEAPONS[state.weapon];
@@ -782,6 +783,12 @@ function buildWeapon() {
   });
   weaponRig.userData.holders = holders;
 
+  const rifleVm = attachRifle({
+    rig: weaponRig, scene: weaponScene, assets, holders, skelClone,
+    debug: new URLSearchParams(location.search).has('rifledbg'),
+  });
+  if (rifleVm) weaponRig.userData.rifle = rifleVm;
+
   // muzzle flash sprite from the Kenney particle pack
   const flashTex = new THREE.TextureLoader().load('./assets/ui/particles/flare_01.png');
   if (assets && assets.tex) assets.tex.flare = flashTex;   // impacts reuse the same downloaded sprite
@@ -798,6 +805,11 @@ function buildWeapon() {
   const flashLight = new THREE.PointLight(0xffc070, 0, 9, 2);
   weaponRig.add(flashLight);
   weaponRig.userData.flashLight = flashLight;
+  if (weaponRig.userData.rifle) {
+    muzzle.position.set(0.02, -0.10, -1.42);
+    flash2.position.set(0.02, -0.10, -1.43);
+    flashLight.position.set(0.02, -0.09, -1.36);
+  }
 
   // first-person hands: the CC0 FPS arms rig, posed on the grip and the handguard
   buildHands();
@@ -949,7 +961,8 @@ function switchWeapon(i) {
   state.mags[state.weapon] = { mag: state.ammo, res: state.reserve };
   state.weapon = i;
   state.ammo = state.mags[i].mag; state.reserve = state.mags[i].res;
-  weaponRig.userData.holders.forEach((h, k) => { if (h) h.visible = k === i; });
+  const onlyRifle = !!(weaponRig.userData && weaponRig.userData.rifle);
+  weaponRig.userData.holders.forEach((h, k) => { if (h) h.visible = !onlyRifle && k === i; });
   applyWeaponBase(i);
   state.raise = 1;                       // the new gun comes up into view
   $('wname').textContent = WEAPONS[i].name;
@@ -1552,6 +1565,7 @@ function reload() {
   const w = W();
   if (state.reloading || state.ammo >= w.mag || state.reserve === 0) return;
   state.reloading = true;
+  if (weaponRig.userData.rifle) weaponRig.userData.rifle.reload();
   $('reloadHint').classList.remove('hidden');
   if (sfx) sfx.reload();
   const wi = state.weapon;
@@ -1586,6 +1600,7 @@ function shoot(now) {
   shake = Math.min(shake + 0.65 * w.kick, 1.6 * w.kick);
   recoil = Math.min(recoil + w.recoil, 6.5);
   spread = Math.min(spread + w.spread * (aimHeld ? 0.30 : 1), 0.03);
+  if (weaponRig.userData.rifle) weaponRig.userData.rifle.shoot();
   muzzle.material.opacity = 1;
   muzzle.material.rotation = Math.random() * 6.28;
   muzzle.scale.setScalar((0.13 + Math.random() * 0.06) * (w.flash || 1));
@@ -2037,6 +2052,10 @@ function simulate(dt) {
     if (Math.floor(state.timeLeft) !== Math.floor(state.timeLeft + dt)) updateHud();
   }
   updateWeapon(dt);
+  if (weaponRig && weaponRig.userData.rifle) {
+    weaponRig.userData.rifle.tick(dt);
+    for (const h of weaponRig.userData.holders || []) if (h && h.visible) h.visible = false;
+  }
   updateTracers(dt);
 }
 
