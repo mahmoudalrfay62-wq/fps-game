@@ -107,6 +107,25 @@ function build(gltf, vm, rig, debug) {
   });
   vm.add(g);
 
+  // The weapon body: the biggest mesh in the file. Its material arrives with no name and no
+  // base colour texture, so it renders flat white against a dark street. His reference gun is
+  // dark gunmetal. This tints the material the mesh actually points at, not a name match: the
+  // earlier name-based version silently did nothing because the name is empty at runtime.
+  {
+    let bodyMesh = null, bestD = -1;
+    g.traverse(n => {
+      if (!n.isMesh || !n.geometry) return;
+      n.geometry.computeBoundingBox();
+      const sz = n.geometry.boundingBox.getSize(new THREE.Vector3());
+      const dg = sz.length();
+      if (dg > bestD) { bestD = dg; bodyMesh = n; }
+    });
+    if (bodyMesh && bodyMesh.material) {
+      bodyMesh.material.color.setHex(0x2b2e33);
+      bodyMesh.material.needsUpdate = true;
+    }
+  }
+
   // The sleeve and glove ship a metalness map that is one flat colour: a 1-bit 1024x1024 PNG
   // holding a single white pixel, so the fabric is declared 100% metal and its own cloth texture
   // never shows. Colour, roughness, normal and occlusion maps are untouched.

@@ -2,7 +2,7 @@
 // guest loads it from this cache, not from the network.
 // BUILD is rewritten by tools/build.sh on every build, so a new publish always gets a
 // fresh cache and the old one is deleted on activate. Never ship this file with a stale BUILD.
-const BUILD = '20261228-001754';
+const BUILD = '20261228-002445';
 const CACHE = 'dust-fps-' + BUILD;
 const CORE = [
   '.', './assets/audio/footstep_concrete_000.ogg', './assets/audio/footstep_concrete_001.ogg',
