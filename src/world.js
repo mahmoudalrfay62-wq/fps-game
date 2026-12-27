@@ -514,7 +514,7 @@ const PALETTE = {
   market:    { sky: 0x7a4222, fog: [0x6b3a1e, 22, 96], sun: [0xff9a4a, 2.4],  hemi: [0xd8a878, 0x3a2a1c, 0.8],  ground: 0xb08a5c, night: false, bg: 0.20, envI: 0.35, spawn: [0, 0, 30, 0] },
   port:      { sky: 0x9fb6cc, fog: [0x9db2c6, 40, 155], sun: [0xffe0bc, 3.0], hemi: [0xc4d6ea, 0x4a4030, 0.95], ground: 0x8f8f88, night: false, bg: 0.26, envI: 0.45, spawn: [0, 0, 34, 0] },
   desert:    { sky: 0xd8b98c, fog: [0xdcc39a, 40, 190], sun: [0xfff0d0, 4.4], hemi: [0xf0dcb8, 0x8a6a3c, 0.9], ground: 0xc8a878, night: false, bg: 0.28, envI: 0.5, spawn: [0, 0, 30, 0] },
-  tokyo:     { sky: 0x2c1a2c, fog: [0x3a2233, 6, 96], sun: [0xffb070, 3.1], hemi: [0xffb98a, 0x1a1220, 1.35], ground: 0x5a5f68, night: true,  bg: 0.16, envI: 0.42, spawn: [0, 0, 30, 0], sunPos: [-72, 15, -30] },
+  tokyo:     { sky: 0x101a2b, fog: [0x17243a, 8, 112], sun: [0x8da9d8, 1.15], hemi: [0x8bb8ef, 0x101522, 1.45], ground: 0x3c4657, night: true,  bg: 0.12, envI: 0.48, spawn: [0, 0, 30, 0], sunPos: [-72, 15, -30] },
   garage:    { sky: 0x0c1512, fog: [0x0e1a16, 12, 80], sun: [0xb9e6cc, 2.7], hemi: [0x3a6a56, 0x17110b, 2.4], ground: 0x787b74, night: true, bg: 0.13, envI: 0.34, spawn: [0, 0, 28, 0] },
   fort:      { sky: 0xc4d6e8, fog: [0xd6c6a4, 55, 190], sun: [0xfff4dc, 4.2], hemi: [0xd6e4f5, 0x8a6a3c, 0.85], ground: 0xd2ab7c, night: false, bg: 0.30, envI: 0.50, spawn: [0, 0, 26, 0] },
 };
@@ -908,6 +908,33 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
     if (tc) cityBB = new THREE.Box3().setFromObject(tc);
     blockers.push([0, 0]);
     scatter(14, [-100, 100], [-100, 100], [[0, 0, 60]]);
+
+    // Neon-night city treatment: warm street lamps mixed with cyan and magenta signage.
+    // These are deliberately unshadowed and sparse so the effect remains phone-friendly.
+    const neon = [0x35c9ff, 0xff3fa4, 0xffbd62, 0x6c7dff, 0x42ffd0];
+    const lampSpots = [[-72,-38],[-48,42],[-18,-68],[18,66],[48,-42],[72,30],[-6,18],[34,4]];
+    lampSpots.forEach(([x,z], i) => {
+      const col = neon[i % neon.length];
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.09, 5.2, 6),
+        new THREE.MeshStandardMaterial({ color: 0x182333, metalness: 0.72, roughness: 0.38 }));
+      pole.position.set(x, 2.6, z); pole.castShadow = false; pole.receiveShadow = false; root.add(pole);
+      const glow = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6),
+        new THREE.MeshBasicMaterial({ color: col }));
+      glow.position.set(x, 5.25, z); root.add(glow);
+      const light = new THREE.PointLight(col, low ? 7 : 13, low ? 13 : 21, 2);
+      light.position.set(x, 5.0, z); root.add(light);
+    });
+    if (!low) {
+      const signSpots = [[-56,12,0],[56,-12,Math.PI],[0,-76,Math.PI/2],[0,76,-Math.PI/2],[-78,-8,0],[78,8,Math.PI]];
+      signSpots.forEach(([x,z,ry], i) => {
+        const col = neon[(i + 1) % neon.length];
+        const sign = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.0, 0.12),
+          new THREE.MeshBasicMaterial({ color: col }));
+        sign.position.set(x, 6.6 + (i % 2) * 2.0, z); sign.rotation.y = ry; root.add(sign);
+        const glow = new THREE.PointLight(col, 5.5, 12, 2);
+        glow.position.copy(sign.position); root.add(glow);
+      });
+    }
   }
 
   // Pick the spawn by looking through it: stand clear of every prop, then choose the

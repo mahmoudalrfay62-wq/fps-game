@@ -130,9 +130,9 @@ export class Bots {
   play(b, key) {
     if (!b.acts[key] || b.cur === key) return;
     const prev = b.acts[b.cur];
-    if (prev) prev.fadeOut(0.16);
+    if (prev) prev.fadeOut(0.22);
     const a = b.acts[key];
-    a.reset().fadeIn(0.16).play();
+    a.reset().fadeIn(0.22).play();
     b.cur = key;
   }
 
@@ -272,7 +272,7 @@ export class Bots {
       this.play(b, anim);
       const act = b.acts[anim];
       if (act && (anim === 'run' || anim === 'walk' || anim === 'runShoot')) {
-        act.timeScale = clamp(spd / (anim === 'walk' ? 2.0 : 4.2), 0.55, 1.9);
+        act.timeScale = clamp((spd * Math.min(1, move.length())) / (anim === 'walk' ? 2.0 : 4.2), 0.55, 1.9);
       }
       const next = b.pos.clone().addScaledVector(move, spd * dt);
       this.rayc.set(b.pos.clone().setY(1.0), move.clone().normalize());

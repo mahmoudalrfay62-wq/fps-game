@@ -1445,6 +1445,33 @@ function smokePuff(at, size = 0.6, color = 0x8a8378, life = 0.5) {
   requestAnimationFrame(anim);
 }
 
+// A compact Call-of-Duty-style landing cue: a ground ring and a few low dust kicks.
+// Reuses the existing particle texture and keeps each burst short and inexpensive.
+function landingBurst(at, strength = 1) {
+  const n = LOWP ? 3 : 5;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + Math.random() * 0.35;
+    const r = 0.28 + Math.random() * 0.28;
+    const p = at.clone().add(new THREE.Vector3(Math.cos(a) * r, 0.04, Math.sin(a) * r));
+    smokePuff(p, (0.28 + Math.random() * 0.18) * strength, 0xaeb8c2, 0.32 + Math.random() * 0.12);
+  }
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.24, 24),
+    new THREE.MeshBasicMaterial({ color: 0xb7c8d8, transparent: true, opacity: 0.48, side: THREE.DoubleSide, depthWrite: false }));
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.copy(at); ring.position.y += 0.035;
+  scene.add(ring);
+  const t0 = performance.now();
+  const life = 260;
+  const animate = () => {
+    const t = Math.min(1, (performance.now() - t0) / life);
+    ring.scale.setScalar(1 + t * (2.8 + strength));
+    ring.material.opacity = 0.48 * (1 - t);
+    if (t >= 1) { scene.remove(ring); ring.geometry.dispose(); ring.material.dispose(); }
+    else requestAnimationFrame(animate);
+  };
+  requestAnimationFrame(animate);
+}
+
 function explosion(at, size = 1) {
   if (sfx) { sfx.play('shot1', { gain: 1.0 * size, rate: 0.42 }); sfx.play('kill', { gain: 0.5, rate: 0.6 }); }
   muzzleFlash(at, new THREE.Vector3(0, 1, 0), 5.2 * size);
@@ -2389,7 +2416,11 @@ function movePlayer(dt) {
   const gh = groundRay.intersectObjects(colliders, false);
   const floorY = gh.length ? gh[0].point.y : 0;
   if (p.pos.y <= floorY + 0.02) {
-    if (p.vel.y < -3.5) p.dipV -= Math.min(9, -p.vel.y) * 0.075;   // landing dip
+    if (!p.onGround && p.vel.y < -3.5) {
+      p.dipV -= Math.min(9, -p.vel.y) * 0.075;   // landing dip
+      const impact = clamp((-p.vel.y - 3.5) / 5.5, 0.45, 1.25);
+      landingBurst(new THREE.Vector3(p.pos.x, floorY, p.pos.z), impact);
+    }
     p.pos.y = floorY; p.vel.y = 0; p.onGround = true;
   }
   else p.onGround = false;
@@ -2405,9 +2436,9 @@ function movePlayer(dt) {
   p.moveAmt += (target - p.moveAmt) * Math.min(1, dt * 9);
   if (p.moveAmt > 0.02) p.step += dt * (p.sprinting ? 12.6 : 9.2);
   const bA = p.moveAmt * (p.sprinting ? 1.5 : 1);
-  const bobY = Math.sin(p.step * 2) * 0.030 * bA;
-  const bobX = Math.cos(p.step) * 0.024 * bA;
-  const roll = Math.cos(p.step) * 0.009 * bA;
+  const bobY = Math.sin(p.step * 2) * (p.sprinting ? 0.044 : 0.032) * bA;
+  const bobX = Math.cos(p.step) * (p.sprinting ? 0.032 : 0.024) * bA;
+  const roll = Math.cos(p.step) * (p.sprinting ? 0.014 : 0.009) * bA;
 
   p.dipV += (-p.dip * 120 - p.dipV * 15) * dt;
   p.dip += p.dipV * dt;
