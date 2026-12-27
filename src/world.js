@@ -58,8 +58,9 @@ export function setSpawnRing(k) {
 
 // The two city maps are 9 MB between them, and a phone on mobile data should not have to
 // download a map it never picks. They load the first time that map is chosen, not at boot.
+// One map ships now: Tokyo. The desert city stays in the repo (assets/models/map-desert.glb)
+// but it is neither prefetched nor in the archive, so nothing may ask for it.
 const LAZY_MAPS = {
-  desert: ['desertCity', 'models/map-desert.glb'],
   tokyo: ['tokyoCity', 'models/map-tokyo.glb'],
 };
 let lazyLoader = null;

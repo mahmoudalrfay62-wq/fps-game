@@ -1408,13 +1408,13 @@ function wireTouch() {
 
 // ------------------------------------------------------------------ input
 function wireUI() {
-  $('btnSolo').onclick = () => startMatch('solo', false, 'yard');
+  $('btnSolo').onclick = () => startMatch('solo', false, 'tokyo');
   const bw = $('btnWar');
   if (bw) bw.onclick = () => startMatch('solo', false, 'war');
   const mp = $('mapPick');
   if (mp) {
     mp.innerHTML = '';
-    for (const m of MAPS) {
+    for (const m of MAPS.filter(m => m.id === 'tokyo')) {
       const b = document.createElement('button');
       b.className = 'mapBtn' + (m.id === 'war' ? ' war' : '');
       b.textContent = m.name;
@@ -1483,7 +1483,7 @@ function setPos(x, y, z, yaw, pitch) {
 async function startMatch(mode, noLock, kind) {
   console.log('[t] startMatch', kind);
   // a city map that has not been picked before downloads now, behind the loading screen
-  const wantFirst = kind || state.map || 'yard';
+  const wantFirst = kind || state.map || 'tokyo';
   if (wantFirst !== state.map && !mapAssetLoaded(assets, wantFirst)) {
     const ld = $('loader');
     if (ld) { ld.classList.remove('hidden'); ld.style.opacity = '1'; }
