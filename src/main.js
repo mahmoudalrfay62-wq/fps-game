@@ -69,6 +69,7 @@ downRay.far = 6;
 let aimHeld = false;
 let mouseDown = false, lastShot = 0, nextShotAt = 0, recoil = 0, recoilKick = 0, spread = 0, bobT = 0, shake = 0;
 let HANDS = null;   // first-person hands transform, tuned in buildHands
+let pickedMap = 'tokyo';   // the map the picker row names; Solo and Replay always start this one
 let pointerLocked = false;
 let net = null;
 const remotes = new Map();   // peerId -> {group, mixer, pos, ry, hp, name}
@@ -1910,7 +1911,7 @@ function wireUI() {
   const credBox = $('credits');
   if ($('btnCredits') && credBox) $('btnCredits').onclick = () => credBox.classList.remove('hidden');
   for (const id of ['credClose', 'credDone']) if ($(id)) $(id).onclick = () => credBox && credBox.classList.add('hidden');
-  $('btnSolo').onclick = () => startMatch('solo', false, 'tokyo');
+  $('btnSolo').onclick = () => startMatch('solo', false, pickedMap);
   const bw = $('btnWar');
   if (bw) bw.onclick = () => startMatch('solo', false, 'war');
   const mp = $('mapPick');
@@ -1934,9 +1935,25 @@ function wireUI() {
   });
   setSel(0);
   const bm = $('btnMap');
-  if (bm) bm.onclick = () => { setSel(2); startMatch('solo', false, 'tokyo'); };
+  try {
+    const sm = localStorage.getItem('fps.map');
+    const mm = sm && MAPS.find(m => m.id === sm && m.id !== 'war' && m.id !== 'desert');
+    if (mm) { pickedMap = mm.id; const l0 = $('mapName'); if (l0) l0.textContent = mm.name; }
+  } catch (e) {}
+  if (bm) bm.onclick = () => {
+    // the row is a picker: each tap names the next playable map, and the label is what Solo loads.
+    setSel(2);
+    // desert ships without its model (build.sh drops map-desert.glb to keep the archive under
+    // 18 MB), so it is not offered: picking it drops the player on an empty plane.
+    const list = MAPS.filter(m => m.id !== 'war' && m.id !== 'desert');
+    const cur = list.findIndex(m => m.id === pickedMap);
+    const nx = list[(cur + 1) % list.length];
+    pickedMap = nx.id;
+    const lbl = $('mapName'); if (lbl) lbl.textContent = nx.name;
+    try { localStorage.setItem('fps.map', pickedMap); } catch (e) {}
+  };
   $('btnHost').onclick = () => hostRoom();
-  $('btnAgain').onclick = () => { $('endScreen').classList.add('hidden'); resetMatch(); startMatch('solo'); };
+  $('btnAgain').onclick = () => { $('endScreen').classList.add('hidden'); resetMatch(); startMatch('solo', false, pickedMap); };
   $('btnRefresh').onclick = () => refreshRooms();
   const mic = $('btnMic');
   if (mic) {
@@ -2002,6 +2019,17 @@ function pause() {
   };
 
   window.__aim = on => { aimHeld = !!on; return aimHeld; };
+  window.__probe = () => ({
+    map: state.map,
+    p: [+player.pos.x.toFixed(2), +player.pos.y.toFixed(2), +player.pos.z.toFixed(2)],
+    ground: !!player.onGround,
+    alive: !!state.alive,
+    bots: (bots ? bots.list : []).map(b => ({ p: [+b.pos.x.toFixed(1), +b.pos.y.toFixed(1), +b.pos.z.toFixed(1)], s: b.state })),
+  });
+  window.__move = (x, y) => { tMove.id = (x || y) ? 1 : null; tMove.x = x || 0; tMove.y = y || 0; return [tMove.x, tMove.y]; };
+  window.__end = win => { endMatch(!!win); return true; };
+  window.__map = id => { pickedMap = id; return startMatch('solo', false, id); };
+
 
 /** verification hooks only: find a wall and stand in front of it (never shipped) */
 

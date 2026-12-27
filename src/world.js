@@ -921,8 +921,13 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
       const glow = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6),
         new THREE.MeshBasicMaterial({ color: col }));
       glow.position.set(x, 5.25, z); root.add(glow);
-      const light = new THREE.PointLight(col, low ? 7 : 13, low ? 13 : 21, 2);
-      light.position.set(x, 5.0, z); root.add(light);
+      // On the phone profile only the first four lamps carry a real light: eight point lights
+      // halved the frame time on the low path in testing. The poles and glows stay, so the
+      // street still reads neon.
+      if (!low || i < 4) {
+        const light = new THREE.PointLight(col, low ? 7 : 13, low ? 13 : 21, 2);
+        light.position.set(x, 5.0, z); root.add(light);
+      }
     });
     if (!low) {
       const signSpots = [[-56,12,0],[56,-12,Math.PI],[0,-76,Math.PI/2],[0,76,-Math.PI/2],[-78,-8,0],[78,8,Math.PI]];

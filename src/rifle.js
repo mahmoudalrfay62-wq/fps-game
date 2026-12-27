@@ -39,8 +39,8 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
   const VM_PORT = { s: 0.02757, p: [1.0043, 0.0237, -2.2086], q: [-0.552, 0.5879, 0.5437, 0.2325] };
   // aim down the sights: its own pose, solved so the rear sight sits dead in the middle of the
   // frame and the bore runs down the crosshair, upright (no hip cant) at the same near plane.
-  const VM_ADS_LAND = { s: 0.044112, p: [0, -1.4652, -1.1705], q: [-0.0056, 0.9929, 0.1073, -0.0517] };
-  const VM_ADS_PORT = { s: 0.02757, p: [0, -0.8898, -2.145], q: [-0.0083, 0.9859, 0.1591, -0.0513] };
+  const VM_ADS_LAND = { s: 0.044112, p: [-0.0143, -1.4691, -1.1705], q: [-0.0056, 0.9929, 0.1073, -0.0517] };
+  const VM_ADS_PORT = { s: 0.036760, p: [0, -1.2, -2.1995], q: [-0.0073, 0.9886, 0.1411, -0.0515] };
   const VM_SCALE = VM_LAND.s, VM_POS = VM_LAND.p, VM_QUAT = VM_LAND.q;
   const vm = new THREE.Group();
   vm.scale.setScalar(VM_SCALE);
