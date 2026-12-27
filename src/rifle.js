@@ -129,16 +129,69 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
     n.material.needsUpdate = true;
   });
 
-  // The support arm's sleeve lies across the muzzle: it hid the barrel tip, and with it every
-  // flash fired at the tip. The glove stays on the grip, so the weapon is still held by a hand
-  // and the arm is a suggestion at the edge of the frame instead of a mass over the barrel.
+  // The arms are part of the delivered rig: the sleeve mesh carries both forearms and the
+  // glove mesh both hands. They ship visible, so the weapon is held by an arm and not a
+  // floating hand. Nothing here changes their geometry, their materials or their scale.
+  // The sleeve is cut with one plane square across the lens: what shows is the forearm from
+  // the wrist back to the elbow, and the upper arm behind the elbow never enters the frame.
+  // The support arm enters from the lower left, the way a two-handed hold reads on screen.
+  // The arm is swung about the shoulder-to-wrist axis: the wrist sits on that axis, so it stays
+  // exactly on the handguard while the elbow travels out to the left. No geometry is touched.
+  let uaL = null, laL = null, hdL = null;
+  g.traverse(n => {
+    const nm = n.name || '';
+    if (/upperarm_L/i.test(nm)) uaL = n;
+    else if (/lowerarm_L/i.test(nm)) laL = n;
+    else if (/hand_L/i.test(nm) && !/hand_IK/i.test(nm)) hdL = n;
+  });
+  const q0L = uaL ? uaL.quaternion.clone() : null;
+  const swingArm = deg => {
+    if (!uaL || !hdL) return null;
+    uaL.quaternion.copy(q0L);            // every swing is measured from the shipped pose
+    g.updateMatrixWorld(true);
+    const S = new THREE.Vector3().setFromMatrixPosition(uaL.matrixWorld);
+    const W = new THREE.Vector3().setFromMatrixPosition(hdL.matrixWorld);
+    const axis = new THREE.Vector3().subVectors(W, S).normalize();
+    const q = new THREE.Quaternion().setFromAxisAngle(axis, deg * Math.PI / 180);
+    const wq = new THREE.Quaternion(); uaL.getWorldQuaternion(wq);
+    const nw = q.clone().multiply(wq);
+    const pw = new THREE.Quaternion(); uaL.parent.getWorldQuaternion(pw);
+    uaL.quaternion.copy(pw.invert().multiply(nw));
+    g.updateMatrixWorld(true);
+    return { elbow: new THREE.Vector3().setFromMatrixPosition(laL.matrixWorld).toArray().map(v => +v.toFixed(3)), wrist: new THREE.Vector3().setFromMatrixPosition(hdL.matrixWorld).toArray().map(v => +v.toFixed(3)) };
+  };
+  let armDeg = 120;
+  swingArm(armDeg);
+
+  const armClip = new THREE.Plane(new THREE.Vector3(0, 0, -1), -0.55);
   g.traverse(n => {
     if (!n.isMesh || !n.material) return;
-    if (/sleeve/i.test(n.material.name || '')) n.visible = false;
+    if (!/sleeve/i.test(n.material.name || '')) return;
+    n.material.clippingPlanes = [armClip];
+    n.material.clipShadows = false;
+    n.material.needsUpdate = true;
   });
 
   if (/rifletune/.test(location.search)) {
     window.__vm = vm; window.__BB = THREE.Box3; window.__T = THREE;
+    window.__armclip = z => { armClip.constant = z; return z; };
+    window.__armSwing = deg => { armDeg = deg; return swingArm(deg); };
+    window.__armInfo = () => { try {
+      if (!uaL || !laL || !hdL) return { error: 'bones', names: (() => { const a = []; g.traverse(n => { if (/arm|hand/i.test(n.name || '')) a.push(n.name); }); return a.slice(0, 12); })() };
+      g.updateMatrixWorld(true);
+      const S = new THREE.Vector3().setFromMatrixPosition(uaL.matrixWorld);
+      const E = new THREE.Vector3().setFromMatrixPosition(laL.matrixWorld);
+      const W = new THREE.Vector3().setFromMatrixPosition(hdL.matrixWorld);
+      const toScreen = v => { const p = v.clone().project(window.__wcam || null); return p; };
+      return { shoulder: S.toArray().map(v => +v.toFixed(2)), elbow: E.toArray().map(v => +v.toFixed(2)), wrist: W.toArray().map(v => +v.toFixed(2)) };
+    } catch (e) { return { error: String(e) }; } };
+    window.__barrel = () => {
+      const q = vm.quaternion;
+      const axis = new THREE.Vector3(0, 0, 1).applyQuaternion(q).normalize();
+      const fwd = new THREE.Vector3(0, 0, -1);
+      const ang = Math.acos(Math.max(-1, Math.min(1, axis.dot(fwd)))) * 180 / Math.PI;
+      return { axis: axis.toArray().map(v => +v.toFixed(3)), angleDeg: +ang.toFixed(2) };
+    };
     // freeze the viewmodel on one clip frame, so two builds can be compared pixel for pixel
     window.__pose = (nm, t) => {
       const c2 = find(nm);

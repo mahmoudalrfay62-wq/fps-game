@@ -8,6 +8,7 @@ import { Net } from './net.js';
 import { Lan } from './rtc.js';
 import { clone as skelClone } from 'three/addons/utils/SkeletonUtils.js';
 import { attachRifle } from './rifle.js';
+import { attachDeviceMotion } from './motion.js';
 
 const $ = id => document.getElementById(id);
 const W = () => WEAPONS[state.weapon];
@@ -57,7 +58,7 @@ let LOWP = false;                 // weak-phone profile, decided once in boot
 let worldGroup = null;            // every map lives in its own group so a mode change can swap it
 let war = null;                   // the tank match (war mode only)
 let playerTank = null;
-let player, weaponRig, weaponScene, weaponCam, muzzle, tracerPool = [], clock;
+let player, weaponRig, weaponScene, weaponCam, muzzle, tracerPool = [], clock, devMotion;
 let weaponExposure = 0.55;   // viewmodel pass; the studio recipe at 1.25 blew the fabric to white
 const keys = Object.create(null);
 const colliders = [];
@@ -742,8 +743,9 @@ const FP_HANDS = false;
 // back and down so the forearm does not eat half the screen. No roll on the rig.
 function placeRifleForward(vm) {
   if (vm.parent) vm.parent.rotation.z = 0;
-  vm.rotation.set(0, Math.PI + 0.20, 0);   // barrel away from the eye, angled a little to the left
-  vm.position.set(0.34, -0.24, -1.02);     // lower right, back from the lens, muzzle clear of the bottom edge
+  vm.rotation.set(0, Math.PI + 0.06, 0);   // barrel away from the eye, square down the view
+  vm.position.set(0.34, -0.24, -0.80);     // lower right, back from the lens, muzzle clear of the bottom edge
+  vm.userData.home = { p: vm.position.clone(), r: vm.rotation.clone() };
 }
 
 /** Where the barrel actually ends: the forward-most point of the gun geometry, measured in the
@@ -780,10 +782,11 @@ function measureMuzzle(vm, rig) {
 }
 
 function buildWeapon() {
+  devMotion = attachDeviceMotion();
   weaponRig = new THREE.Group();
   weaponScene = new THREE.Scene();
   const vpw = viewport();
-  weaponCam = new THREE.PerspectiveCamera(52, vpw.w / vpw.h, 0.01, 8);
+  weaponCam = new THREE.PerspectiveCamera(48, vpw.w / vpw.h, 0.01, 8);
   weaponScene.add(weaponCam);
   // Viewmodel lighting: the studio recipe the user specified, and nothing else. Physical
   // intensities (r155+ units), no shadow maps, exposure 1.25 on the weapon pass only.
@@ -1784,6 +1787,61 @@ function pause() {
 
 /** verification hooks only: find a wall and stand in front of it (never shipped) */
 
+if (false) {  // debug hooks disabled for shipping
+  window.__mo = () => { const s = devMotion && devMotion.state; return s ? { live: s.live, rx: +s.rx.toFixed(4), rz: +s.rz.toFixed(4), px: +s.px.toFixed(4), py: +s.py.toFixed(4) } : null; };
+  window.__dev = (b, g) => { const e = new Event('deviceorientation'); Object.defineProperty(e, 'beta', { value: b }); Object.defineProperty(e, 'gamma', { value: g }); window.dispatchEvent(e); return true; };
+  window.__bbox = () => {
+    const rv = weaponRig.userData.rifle && weaponRig.userData.rifle.group;
+    if (!rv) return null;
+    rv.updateMatrixWorld(true);
+    const b = new THREE.Box3().setFromObject(rv);
+    const v = new THREE.Vector3(); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    const W = window.innerWidth, H = window.innerHeight;
+    for (let i = 0; i < 8; i++) {
+      v.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).project(weaponCam);
+      const px = (v.x * 0.5 + 0.5) * W, py = (-v.y * 0.5 + 0.5) * H;
+      x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py);
+    }
+    return { x0: Math.round(x0), y0: Math.round(y0), x1: Math.round(x1), y1: Math.round(y1), w: Math.round(x1 - x0), h: Math.round(y1 - y0) };
+  };
+  window.__hideW = on => { weaponRig.visible = !on; return true; };
+  window.__proj = (x, y, z) => {
+    const v = new THREE.Vector3(x, y, z).project(weaponCam);
+    return [Math.round((v.x * 0.5 + 0.5) * window.innerWidth), Math.round((-v.y * 0.5 + 0.5) * window.innerHeight)];
+  };
+  window.__muzzleInfo = () => { try {
+    const rv = weaponRig.userData.rifle && weaponRig.userData.rifle.group;
+    const m = weaponRig.userData.muzzle;
+    if (!rv || !m) return null;
+    rv.updateMatrixWorld(true);
+    const q = new THREE.Quaternion(); rv.getWorldQuaternion(q);
+    const axis = new THREE.Vector3(0, 0, 1).applyQuaternion(q).normalize();
+    const ang = Math.acos(Math.max(-1, Math.min(1, axis.dot(new THREE.Vector3(0, 0, -1))))) * 180 / Math.PI;
+    const w = (m.p ? m.p.clone() : m.getWorldPosition(new THREE.Vector3()));
+    w.applyMatrix4(weaponRig.matrixWorld);
+    const p = w.clone().project(weaponCam);
+    return {
+      angleDeg: +ang.toFixed(2), axis: axis.toArray().map(v => +v.toFixed(3)),
+      muzzleRig: w.toArray().map(v => +v.toFixed(2)),
+      muzzlePx: [Math.round((p.x * 0.5 + 0.5) * window.innerWidth), Math.round((-p.y * 0.5 + 0.5) * window.innerHeight)],
+    };
+    } catch (e) { return { error: String(e) }; }
+  };
+  window.__mask = on => {
+    weaponScene.traverse(n => {
+      if (on && (n.isLine || n.isPoints)) n.visible = false;
+      if (!n.isMesh || !n.material) return;
+      const nm = (n.material.name || '');
+      if (on) {
+        if (!n.userData.m0) n.userData.m0 = n.material;
+        n.material = new THREE.MeshBasicMaterial({ color: /sleeve/i.test(nm) ? 0xff00ff : (/glove/i.test(nm) ? 0x00ffff : 0x00ff00), clippingPlanes: (n.userData.m0 && n.userData.m0.clippingPlanes) || null });
+      } else if (n.userData.m0) { n.material = n.userData.m0; }
+      if (!on && (n.isLine || n.isPoints)) n.visible = true;
+    });
+    return true;
+  };
+}
+
 function setPos(x, y, z, yaw, pitch) {
   player.pos.set(x, y, z); player.yaw = yaw; player.pitch = pitch || 0;
 }
@@ -2264,6 +2322,16 @@ function updateWeapon(dt) {
     br.y + ud.swayY * 2.4 + swing * 1.3 - sp * 0.18,
     br.z + wbx * 1.6 + ud.swayX * 1.2 + swing * 2.4 + sp * 0.10
   );
+  // The delivered rifle has no self-motion at all: it answers the phone's own orientation,
+  // damped so it trails his hand, and is dead still when the phone is still.
+  const rv = ud.rifle && ud.rifle.group;
+  if (rv && rv.userData.home) {
+    const mo = devMotion ? devMotion.tick(dt) : { rx: 0, rz: 0, px: 0, py: 0 };
+    const hp = rv.userData.home.p, hr = rv.userData.home.r;
+    rv.position.set(hp.x + mo.px, hp.y + mo.py, hp.z);
+    rv.rotation.set(hr.x + mo.rx, hr.y, hr.z + mo.rz);
+    ud.mo = mo;
+  }
   // aim down the sights: bring the weapon to the middle and shrink the sway to nothing
   const ud2 = weaponRig.userData;
   ud2.aimAmt = (ud2.aimAmt || 0) + ((aimHeld ? 1 : 0) - (ud2.aimAmt || 0)) * Math.min(1, dt * 13);
@@ -2481,6 +2549,7 @@ function loop() {
   updateRain(dt);
   updateImpacts(dt);
   simulate(dt);
+  renderer.localClippingEnabled = true;
   renderer.autoClear = true;
   renderer.render(scene, camera);
   if (state.phase === 'play' && state.mode !== 'war') {
