@@ -508,7 +508,7 @@ const PALETTE = {
   market:    { sky: 0x7a4222, fog: [0x6b3a1e, 22, 96], sun: [0xff9a4a, 2.4],  hemi: [0xd8a878, 0x3a2a1c, 0.8],  ground: 0xb08a5c, night: false, bg: 0.20, envI: 0.35, spawn: [0, 0, 30, 0] },
   port:      { sky: 0x9fb6cc, fog: [0x9db2c6, 40, 155], sun: [0xffe0bc, 3.0], hemi: [0xc4d6ea, 0x4a4030, 0.95], ground: 0x8f8f88, night: false, bg: 0.26, envI: 0.45, spawn: [0, 0, 34, 0] },
   desert:    { sky: 0xd8b98c, fog: [0xdcc39a, 40, 190], sun: [0xfff0d0, 4.4], hemi: [0xf0dcb8, 0x8a6a3c, 0.9], ground: 0xc8a878, night: false, bg: 0.28, envI: 0.5, spawn: [0, 0, 30, 0] },
-  tokyo:     { sky: 0x121a2e, fog: [0x1a2440, 22, 72], sun: [0xffd9c0, 2.0], hemi: [0x8a7ec8, 0x241a2a, 1.5], ground: 0x5a5f68, night: true,  bg: 0.16, envI: 0.42, spawn: [0, 0, 30, 0] },
+  tokyo:     { sky: 0x121a2e, fog: [0x1a2440, 30, 165], sun: [0xffd9c0, 2.0], hemi: [0x8a7ec8, 0x241a2a, 1.5], ground: 0x5a5f68, night: true,  bg: 0.16, envI: 0.42, spawn: [0, 0, 30, 0] },
   garage:    { sky: 0x0c1512, fog: [0x0e1a16, 12, 80], sun: [0xb9e6cc, 2.7], hemi: [0x3a6a56, 0x17110b, 2.4], ground: 0x787b74, night: true, bg: 0.13, envI: 0.34, spawn: [0, 0, 28, 0] },
   fort:      { sky: 0xc4d6e8, fog: [0xd6c6a4, 55, 190], sun: [0xfff4dc, 4.2], hemi: [0xd6e4f5, 0x8a6a3c, 0.85], ground: 0xd2ab7c, night: false, bg: 0.30, envI: 0.50, spawn: [0, 0, 26, 0] },
 };
@@ -569,7 +569,7 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
   // A map that is one downloaded model (Desert City, Tokyo): scale it to a fixed footprint,
   // set it down on the surface the player actually walks on rather than its lowest vertex
   // (both dioramas carry rock or terrain under the streets), and measure a street spawn.
-  const fitModel = (src, footprint, spawnConst) => {
+  const fitModel = (src, footprint, spawnConst, measure) => {
     if (!src) return null;
     const c = src.scene.clone(true);
     const b0 = new THREE.Box3().setFromObject(c);
@@ -638,6 +638,7 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
     if (proxy) { statics.push(proxy); try { proxy.geometry.computeBoundsTree(); } catch (e) {} }
     const colMeshes = proxy ? [proxy, g] : meshes;   // the plate is the floor under him
     if (spawnConst) { forcedSpawn = spawnConst; return c; }
+    if (!measure) return c;   // only the desert measures a spawn; tokyo keeps its own street
     // measure a street spawn: open space at chest height, floor underfoot, facing the
     // longest sight line down the street
     const dir = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -718,6 +719,7 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
         const bl = shot(c2.x, c2.z, y + Math.PI / 2, 10), br = shot(c2.x, c2.z, y - Math.PI / 2, 10);
         if (Math.min(bl, br) < 2.2) continue;        // no facade close on either side
         if (facade(c2.x, c2.z, y, far) >= far) continue;   // the street has to end in a building, not open desert
+        if (shot(c2.x, c2.z, y, 4) < 3.4) continue;        // nothing (pole, corner, sign) right in his face
         const sc = Math.min(fwd, 60) + Math.min(left, right) * 1.5 + c2.sp;
         if (!best || sc > best.s) best = { x: c2.x, z: c2.z, yaw: y, d: fwd, s: sc, sp: c2.sp, l: left, r: right };
       }
@@ -863,11 +865,11 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
     for (const [x, z] of [[-15, 0], [15, 0], [0, -14], [0, 14]]) box(gltf.sandbag, x, z, 0, 1.8);
     scatter(20, [-30, 30], [-30, 30], [[0, 28, 9], [0, 0, 7]]);
   } else if (id === 'desert') {
-    fitModel(assets.gltf.desertCity, 131, null);   // door 0.030u = 2 m, town 1.97u wide
+    fitModel(assets.gltf.desertCity, 131, null, true);   // door 0.030u = 2 m, town 1.97u wide
     blockers.push([0, 0]);
     scatter(12, [-56, 56], [-56, 56], [[0, 0, 40]]);
   } else if (id === 'tokyo') {
-    cullFar(fitModel(assets.gltf.tokyoCity, 228, null), 58);    // shopfront 2.4u = 3.1 m, block 175u wide
+    fitModel(assets.gltf.tokyoCity, 228, null);    // shopfront 2.4u = 3.1 m, block 175u wide
     blockers.push([0, 0]);
     scatter(14, [-100, 100], [-100, 100], [[0, 0, 60]]);
   }

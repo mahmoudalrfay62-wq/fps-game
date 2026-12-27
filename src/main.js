@@ -119,6 +119,9 @@ async function boot() {
         texMB: +(texBytes / 1048576).toFixed(1),
         colliders: (typeof colliders !== 'undefined' && colliders.length) || 0,
         map: state.map,
+        player: player && player.pos ? [ +player.pos.x.toFixed(1), +player.pos.y.toFixed(1), +player.pos.z.toFixed(1) ] : null,
+        camY: +camera.position.y.toFixed(1),
+        camPos: [ +camera.position.x.toFixed(1), +camera.position.z.toFixed(1) ],
       };
     };
   }
