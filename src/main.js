@@ -75,16 +75,12 @@ const remotes = new Map();   // peerId -> {group, mixer, pos, ry, hp, name}
 
 const isTouch = matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
 
-// The game is landscape-only. If the viewport is portrait (phone held upright) we present
-// landscape ourselves: the OS orientation lock is tried first, and when the browser refuses,
-// #app is rotated so the player never sees an upright, half-drawn scene and is never told
-// to rotate the device.
+// The game lays out for the real viewport, in either orientation. Nothing is rotated: a phone
+// held upright gets a portrait canvas at its own aspect ratio with a portrait HUD, and a phone
+// held sideways gets exactly the landscape layout it always had. `rot` stays in the shape for
+// the input mapping below, which is now a straight pass-through.
 function viewport() {
-  // The game is landscape, full stop. In a portrait window #app is turned a quarter turn
-  // (html.rot) and the renderer is sized to the landscape box, so the layout, the HUD and
-  // the camera aspect are the landscape ones the game was built for.
-  const rot = innerHeight > innerWidth * 1.02;
-  return { rot, w: rot ? innerHeight : innerWidth, h: rot ? innerWidth : innerHeight };
+  return { rot: false, w: innerWidth, h: innerHeight };
 }   // peerId -> {group, mixer, pos, ry, hp, name}
 
 // ------------------------------------------------------------------ boot
@@ -170,7 +166,7 @@ async function boot() {
   // 0.7 render scale on a phone: ~half the pixels of 1.0, upscaled by the browser
   renderer.setPixelRatio(Q.has('capture') ? 1 : (LOW ? 0.8 : Math.min(devicePixelRatio || 1, 1.5)));
   const vp0 = viewport();
-  document.documentElement.classList.toggle('rot', vp0.rot);
+  document.documentElement.classList.remove('rot');
   renderer.setSize(vp0.w, vp0.h);
   renderer.shadowMap.enabled = !Q.has('capture') && !LOW;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -216,6 +212,13 @@ async function boot() {
   clock = new THREE.Clock();
   addEventListener('resize', layout);
   addEventListener('orientationchange', () => setTimeout(layout, 120));
+  // the phone's browser chrome slides away and back without a window resize on some builds, and
+  // an orientation flip can land before the new size is reported: relayout on both, twice, so
+  // the canvas is never left at the old size
+  try { if (window.visualViewport) visualViewport.addEventListener('resize', layout); } catch (e) {}
+  const relayout = () => { layout(); setTimeout(layout, 120); setTimeout(layout, 400); };
+  addEventListener('orientationchange', relayout);
+  try { if (screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener('change', relayout); } catch (e) {}
   try { if (screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener('change', () => setTimeout(layout, 150)); } catch (e) {}
   // offline shell: on a hotspot with no internet the guest must still load the game
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
@@ -739,7 +742,7 @@ function wireLan() {
 
 function layout() {
   const vp = viewport();
-  document.documentElement.classList.toggle('rot', vp.rot);
+  document.documentElement.classList.remove('rot');
   if (renderer) renderer.setSize(vp.w, vp.h);
   if (camera) { camera.aspect = vp.w / vp.h; camera.fov = 74; camera.updateProjectionMatrix(); }
   if (weaponCam) { weaponCam.aspect = vp.w / vp.h; weaponCam.updateProjectionMatrix(); }

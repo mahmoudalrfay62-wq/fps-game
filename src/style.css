@@ -13,11 +13,6 @@ html,body{margin:0;height:100%;overflow:hidden;background:#05070a;color:var(--in
 canvas#c{position:absolute;inset:0;width:100%;height:100%;display:block}
 /* the app box: fills the screen, and on a portrait-held phone it presents landscape by itself */
 #app{position:fixed;inset:0;overflow:hidden;background:#05070a;touch-action:none}
-/* Landscape layout, always: when the window is portrait the whole app is turned a quarter
-   turn so the game itself is landscape. The device is never asked to rotate. */
-html.rot #app{inset:auto;top:50%;left:50%;width:100vh;height:100vw;
-  width:100dvh;height:100dvw;transform:translate(-50%,-50%) rotate(90deg)}
-html.rot,html.rot body{background:#000}
 .hidden{display:none !important}
 .num{font-family:'Rajdhani',sans-serif;font-weight:700;font-variant-numeric:tabular-nums}
 
@@ -187,7 +182,6 @@ button{font-family:'Cairo';cursor:pointer;border:none;border-radius:3px;font-wei
 :root{--sal:env(safe-area-inset-left,0px);--sar:env(safe-area-inset-right,0px);
   --sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);
   --cl:var(--sal);--cr:var(--sar);--cb:var(--sab)}
-html.rot{--cl:var(--sat);--cr:var(--sab);--cb:var(--sal)}
 
 #touch{position:absolute;inset:0;pointer-events:none;z-index:24;display:none}
 body.touch #touch{display:block}
@@ -369,3 +363,36 @@ body.touch #bottomLeft{bottom:calc(196px + var(--cb))}
 #credits{max-height:84vh}
 .credRow a{color:#9fd0ff;word-break:break-all}
 .credNote{margin-top:10px;font-size:12.5px;color:#9fb0c0;direction:ltr;text-align:left}
+
+/* ---------------- portrait: a real portrait layout, not a rotated landscape one ---------------- */
+@media (orientation:portrait){
+  #topbar{top:calc(8px + var(--sat));gap:10px}
+  #scoreBox{font-size:20px;padding:3px 12px}
+  #scoreBox .lbl{font-size:10px}
+  #timer{font-size:18px;padding:3px 10px}
+  #crosshair{width:38px;height:38px}
+  /* health above the thumb stick, ammo under the clock, kill feed down the right edge */
+  #bottomLeft{left:calc(10px + var(--cl));bottom:calc(186px + var(--cb));width:172px;padding:7px 10px 9px}
+  body.touch #bottomLeft{bottom:calc(186px + var(--cb))}
+  #hpVal{font-size:24px}
+  .statLbl{font-size:11px}
+  body.touch #bottomRight{top:calc(50px + var(--sat));bottom:auto;right:calc(8px + var(--cr))}
+  body.touch #ammoMag{font-size:30px}
+  body.touch #ammoSlash{font-size:16px}
+  body.touch #ammoRes{font-size:15px}
+  body.touch #killfeed{left:auto;right:calc(8px + var(--cr));top:calc(112px + var(--sat));
+    align-items:flex-end;max-width:58vw}
+  .kf{font-size:11px;padding:2px 8px}
+  /* thumbs: stick bottom-left, fire bottom-right, the rest in reach above them */
+  #stickBase{width:124px;height:124px;left:calc(16px + var(--cl));top:calc(100% - 162px - var(--cb))}
+  #btnFire{width:88px;height:88px;right:calc(16px + var(--cr));bottom:calc(26px + var(--cb))}
+  #btnAim{width:74px;height:74px;right:calc(18px + var(--cr));bottom:calc(122px + var(--cb))}
+  #btnReload{right:calc(16px + var(--cr));bottom:calc(204px + var(--cb))}
+  #btnCrouch{right:calc(82px + var(--cr));bottom:calc(204px + var(--cb))}
+  #btnProne{right:calc(148px + var(--cr));bottom:calc(204px + var(--cb))}
+  #btnJump{right:calc(82px + var(--cr));bottom:calc(270px + var(--cb))}
+  #btnGear{top:calc(88px + var(--sat));width:42px;height:42px;font-size:17px}
+  #micWrap{top:auto;bottom:calc(330px + var(--cb))}
+  .menuCard{width:min(520px,92vw)}
+  #settings,#credits{width:min(560px,92vw)}
+}

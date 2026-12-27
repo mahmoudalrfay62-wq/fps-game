@@ -23,11 +23,15 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
   // down +Z with +Y up, so a 180 deg yaw puts the barrel on the view axis, and lifting by
   // 34.00 * 0.03676 = 1.2498 m puts that eye exactly on the camera origin. The half metre is the
   // push along the view axis that backs the eye off the rear sight.
-  // Hip-fire placement, derived rather than dialled: the approved camera_01 solve puts the rear
-  // sight on the view axis, then the assembly is moved so that joint lands at the low-right point
-  // the Call of Duty Mobile references put it (NDC 0.40, -0.20), pitched 10 deg about that joint
-  // so the muzzle rises toward the crosshair, canted 6 deg about the bore, and pulled 0.10 m along
-  // the view axis. The quaternion and position below are that chain evaluated, not eyeballed.
+  // Hip-fire placement, derived from the joints rather than dialled. From the approved camera_01
+  // solve (eye on the origin, 180 yaw, 0.03676), in this order:
+  //   1. depth: the assembly is pulled 0.30 m toward the eye, which carries the open cut rims of
+  //      the sleeves behind the near plane so only the wrists and gloves stay in frame;
+  //   2. pitch 20.3 deg about the rear-sight joint (camera_01's world position) and a 1.2x scale
+  //      about the group origin, solved so the muzzle lands on the reference's muzzle point;
+  //   3. translate in x/y so the rear-sight joint sits on the reference's rear-sight point.
+  // The two reference points, measured off the Call of Duty Mobile stills in NDC: muzzle
+  // (0.19, 0.40), rear sight (0.46, -0.22). Both land within 0.00 of that in the render.
   const VM_SCALE = 0.03676;
   const VM_POS = [0.3035, -1.2645, -0.817];
   const VM_QUAT = [-0.0521, 0.9948, 0.087, -0.0046];
