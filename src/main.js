@@ -746,8 +746,8 @@ function placeRifleForward(vm) {
   // The barrel was measured hanging 19 deg below the eye line, which is what read as aiming at
   // the floor. Pitching the rig up 0.26 rad (14.9 deg of barrel elevation) puts the barrel line
   // through the crosshair while the body stays where the user drew it.
-  vm.rotation.set(0.26, Math.PI + 0.06, 0); // barrel away from the eye, level with the view
-  vm.position.set(-0.06, 0.02, -0.68);      // centred in the frame, body under the crosshair
+  vm.rotation.set(0.10, Math.PI + 0.06, 0); // barrel away from the eye, just above the horizon
+  vm.position.set(0.20, -0.16, -0.66);      // held at the lower right, the way a weapon is carried
   vm.userData.home = { p: vm.position.clone(), r: vm.rotation.clone() };
 }
 

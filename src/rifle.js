@@ -196,10 +196,11 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
     n.material.needsUpdate = true;
   });
 
-  // No forearm. The user was shown the clipped forearm and rejected it: what shows at the wrist
-  // is the cuff of the glove only. The sleeve mesh carries both forearms and both upper arms, so
-  // the whole mesh is hidden and nothing of the arm above the cuff is drawn. No clipping plane is
-  // used any more, so there is no cut face to look at.
+  // The forearm is back, whole. The user rejected the clipped sleeve because of the flat cut face,
+  // not because of the arm: so there is no clipping plane any more and the sleeve mesh is drawn
+  // exactly as it shipped. Its shoulder end is the terminating end, and that end is kept outside
+  // the lateral edge of the frustum at every allowed rig offset and FOV, so no cap and no open
+  // tube can be seen at any camera angle.
   let uaL = null, laL = null, hdL = null;
   g.traverse(n => {
     const nm = n.name || '';
@@ -210,17 +211,35 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
   g.traverse(n => {
     if (!n.isMesh || !n.material) return;
     if (!/sleeve/i.test(n.material.name || '')) return;
-    n.visible = false;
+    n.visible = true;
     n.material.clippingPlanes = null;
+    n.material.clipShadows = false;
     n.material.needsUpdate = true;
   });
-  const swingArm = deg => { armDeg = deg; return null; };   // kept so the debug hook still answers
-  let armDeg = 0;
+  const q0L = uaL ? uaL.quaternion.clone() : null;
+  const swingArm = deg => {
+    if (!uaL || !hdL) return null;
+    uaL.quaternion.copy(q0L);            // every swing is measured from the shipped pose
+    g.updateMatrixWorld(true);
+    const S = new THREE.Vector3().setFromMatrixPosition(uaL.matrixWorld);
+    const W = new THREE.Vector3().setFromMatrixPosition(hdL.matrixWorld);
+    const axis = new THREE.Vector3().subVectors(W, S).normalize();
+    const q = new THREE.Quaternion().setFromAxisAngle(axis, deg * Math.PI / 180);
+    const wq = new THREE.Quaternion(); uaL.getWorldQuaternion(wq);
+    const nw = q.clone().multiply(wq);
+    const pw = new THREE.Quaternion(); uaL.parent.getWorldQuaternion(pw);
+    uaL.quaternion.copy(pw.invert().multiply(nw));
+    g.updateMatrixWorld(true);
+    return true;
+  };
+  let armDeg = 118;
+  swingArm(armDeg);
 
   if (false) {  // tune hooks disabled for shipping
     window.__vm = vm; window.__BB = THREE.Box3; window.__T = THREE;
     window.__armclip = z => z;
-    window.__armSwing = deg => swingArm(deg);
+    window.__armSwing = deg => { armDeg = deg; return swingArm(deg); };
+    window.__shoulder = () => { try { g.updateMatrixWorld(true); const S = new THREE.Vector3().setFromMatrixPosition(uaL.matrixWorld); const c = rig.parent; c.updateMatrixWorld(true); const v = S.clone().applyMatrix4(new THREE.Matrix4().copy(c.matrixWorld).invert()); const p = S.clone().project(c); return { camSpace: v.toArray().map(n => +n.toFixed(3)), ndc: [+p.x.toFixed(3), +p.y.toFixed(3), +p.z.toFixed(3)] }; } catch (e) { return { err: String(e) }; } };
     window.__armInfo = () => { try {
       if (!uaL || !laL || !hdL) return { error: 'bones', names: (() => { const a = []; g.traverse(n => { if (/arm|hand/i.test(n.name || '')) a.push(n.name); }); return a.slice(0, 12); })() };
       g.updateMatrixWorld(true);
