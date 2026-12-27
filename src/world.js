@@ -546,7 +546,9 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
   root.add(sun);
   root.add(new THREE.HemisphereLight(P.hemi[0], P.hemi[1], P.hemi[2]));
 
-  const G = 84;
+  // the ground has to reach the edge of the map: a 131- or 228-unit city on an 84-unit
+  // plate leaves him standing on nothing at the edges
+  const G = Math.max(84, (id === 'desert' ? 131 : id === 'tokyo' ? 228 : 84) * 1.1);
   const g = ground(G, tex, quality, P.ground);
   root.add(g); statics.push(g);
   g.children.forEach(c => { if (c.isMesh) c.raycast = () => {}; });

@@ -34,9 +34,9 @@ const WEAPONS = [
     near:300, far:300, minMul:1.0, headMul:3.0, auto:false, zoom:13, sfx:'sniper' },
 ];
 const STANCE = {
-  stand:  { eye: 1.68, speed: 5.4, sprint: 8.2 },
-  crouch: { eye: 1.15, speed: 2.6, sprint: 2.6 },
-  prone:  { eye: 0.55, speed: 1.15, sprint: 1.15 },
+  stand:  { eye: 1.68, walk: 3.2, speed: 5.4, sprint: 8.6 },
+  crouch: { eye: 1.15, walk: 1.7, speed: 2.6, sprint: 2.6 },
+  prone:  { eye: 0.55, walk: 0.8, speed: 1.15, sprint: 1.15 },
 };
 
 const state = {
@@ -110,7 +110,7 @@ async function boot() {
   });
   console.log('boot: assets ok');
   LOWP = LOW;
-  loadWorld('yard');
+  await loadWorld('yard');
   console.log('boot: world ok');
 
   sfx = new Sfx();
@@ -144,6 +144,14 @@ async function boot() {
       .then(r => { const u = () => r.update().catch(() => {}); setTimeout(u, 1500);
         addEventListener('visibilitychange', () => { if (!document.hidden) u(); }); })
       .catch(() => {});
+    // an update can leave the page running one build's JS against another build's cache:
+    // when the new worker takes over, reload once so everything on screen is one build
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (reloaded) return;
+      reloaded = true;
+      location.reload();
+    });
     // background: cache the city maps after the menu is up, so offline still has every map
     navigator.serviceWorker.ready.then(() => {
       const go = () => setTimeout(() => { prefetchMapFiles(); }, 2500);
@@ -974,7 +982,15 @@ function explosion(at, size = 1) {
 
 // ------------------------------------------------------------------ player
 // ------------------------------------------------------------------ maps
-function loadWorld(kind) {
+async function loadWorld(kind) {
+  // a city map is downloaded on first pick: never build the world before its model is here,
+  // otherwise the match starts on an empty plate with the HUD up
+  if (!mapAssetLoaded(assets, kind)) {
+    const ld = $('loader');
+    if (ld) { ld.classList.remove('hidden'); ld.style.opacity = '1'; }
+    await ensureMapAssets(assets, kind);
+    if (ld) { ld.style.opacity = '0'; setTimeout(() => ld.classList.add('hidden'), 320); }
+  }
   if (!assets) return;
   if (worldGroup) {
     scene.remove(worldGroup);
@@ -1023,10 +1039,10 @@ function loadWorld(kind) {
 /** which side this device plays: the hotspot guest takes Argentina, everyone else Egypt */
 function mySide() { return lanRole === 'guest' ? 1 : 0; }
 
-function startWar() {
+async function startWar() {
   state.mode = 'war';
   state.map = 'war';
-  if (!world || !world.flags) loadWorld('war');
+  if (!world || !world.flags) await loadWorld('war');
   war = new War(worldGroup, assets, colliders, {
     peerPresent: () => !!(net && net.me && net.players && net.players.size > 1),
     onFire: (tank, at, dir) => {
@@ -1129,7 +1145,7 @@ function resetPlayer() {
   player = {
     pos: sp.clone(), vel: new THREE.Vector3(),
     yaw: sy, pitch: 0, onGround: true, crouch: false, sprinting: false,
-    eye: CFG.eye, step: 0, moveAmt: 0, dip: 0, dipV: 0,
+    eye: CFG.eye, step: 0, moveAmt: 0, dip: 0, dipV: 0, lean: 0, tilt: 0,
   };
   camera.position.copy(player.pos).setY(CFG.eye);
 }
@@ -1434,7 +1450,7 @@ async function startMatch(mode, noLock, kind) {
   if (want !== state.map) {
     state.map = want;
     state.mode = want === 'war' ? 'war' : 'yard';
-    loadWorld(want);
+    await loadWorld(want);
   }
   if (mode !== 'resume') resetMatch();
   updateMic();
@@ -1682,27 +1698,39 @@ function movePlayer(dt) {
   const p = player;
   const st = STANCE[state.stance] || STANCE.stand;
   p.crouch = state.stance !== 'stand';
-  p.sprinting = (keys.ShiftLeft || keys.ShiftRight) && state.stance === 'stand';
-  const speed = p.sprinting ? st.sprint : st.speed;
   const fwd = new THREE.Vector3(-Math.sin(p.yaw), 0, -Math.cos(p.yaw));
   const right = new THREE.Vector3(Math.cos(p.yaw), 0, -Math.sin(p.yaw));
-  const wish = new THREE.Vector3();
+  const wish = new THREE.Vector3();          // direction only
+  let wishSpeed = 0, sprintTier = false;
   if (keys.KeyW || keys.ArrowUp) wish.add(fwd);
   if (keys.KeyS || keys.ArrowDown) wish.sub(fwd);
   if (keys.KeyD || keys.ArrowRight) wish.add(right);
   if (keys.KeyA || keys.ArrowLeft) wish.sub(right);
-  if (wish.lengthSq() > 0) wish.normalize().multiplyScalar(speed);
-  else if (tMove.id !== null && (tMove.x || tMove.y)) {
+  if (wish.lengthSq() > 0) {
+    wish.normalize();
+    sprintTier = !!(keys.ShiftLeft || keys.ShiftRight) && state.stance === 'stand';
+    wishSpeed = sprintTier ? st.sprint : ((keys.AltLeft || keys.AltRight) ? st.walk : st.speed);
+  } else if (tMove.id !== null && (tMove.x || tMove.y)) {
     const mag = Math.min(1, Math.hypot(tMove.x, tMove.y));
     if (mag > 0.12) {
-      wish.copy(fwd).multiplyScalar(-tMove.y).addScaledVector(right, tMove.x)
-        .normalize().multiplyScalar(speed * Math.min(1, mag * 1.2));
-      if (mag > 0.85) p.sprinting = true;         // push the stick all the way -> sprint
+      wish.copy(fwd).multiplyScalar(-tMove.y).addScaledVector(right, tMove.x).normalize();
+      // the stick is the throttle: ease out of a walk, push past three quarters to run,
+      // hold it at the edge to sprint. No extra button, the thumb never leaves the look area.
+      const k = Math.min(1, (mag - 0.12) / 0.66);
+      wishSpeed = st.walk + (st.speed - st.walk) * k;
+      if (mag > 0.9 && state.stance === 'stand') { sprintTier = true; wishSpeed = st.sprint; }
     }
   }
+  p.sprinting = sprintTier;
+  const sb = document.getElementById('stickBase');
+  if (sb) sb.classList.toggle('sprint', sprintTier);
 
-  // ground stick + gravity
-  p.vel.x = wish.x; p.vel.z = wish.z;
+  // real acceleration instead of snapping to top speed: firm on the ground, light in the air
+  const accel = p.onGround ? (wishSpeed > 0.1 ? 11 : 15) : 2.6;
+  const kAcc = 1 - Math.exp(-accel * dt);
+  p.vel.x += (wish.x * wishSpeed - p.vel.x) * kAcc;
+  p.vel.z += (wish.z * wishSpeed - p.vel.z) * kAcc;
+  if (wishSpeed < 0.1 && Math.hypot(p.vel.x, p.vel.z) < 0.06) { p.vel.x = 0; p.vel.z = 0; }
   p.vel.y -= CFG.gravity * dt;
   if (p.onGround && keys.Space && state.stance === 'stand') { p.vel.y = CFG.jump; p.onGround = false; }
 
@@ -1755,14 +1783,18 @@ function movePlayer(dt) {
   const shX = (Math.random() - 0.5) * shake * 0.028;
   const shY = (Math.random() - 0.5) * shake * 0.028;
 
-  const fovTarget = aimHeld ? (W().zoom || 30) : 74 + (p.sprinting && moving ? 4.5 : 0);
+  // lean into a strafe and tilt forward at sprint, so the camera reads the movement
+  const lat = moving ? (p.vel.x * right.x + p.vel.z * right.z) / Math.max(1, speedNow) : 0;
+  p.lean += ((moving ? -lat * 0.030 : 0) - p.lean) * Math.min(1, dt * 8);
+  p.tilt += (((p.sprinting && moving ? 0.014 : 0) + (p.sprinting && moving ? 0 : 0)) - p.tilt) * Math.min(1, dt * 6);
+  const fovTarget = aimHeld ? (W().zoom || 30) : 74 + (moving ? p.sprintAmt * 4.5 + p.moveAmt * 1.2 : 0);
   if (Math.abs(camera.fov - fovTarget) > 0.05) {
     camera.fov += (fovTarget - camera.fov) * Math.min(1, dt * 7);
     camera.updateProjectionMatrix();
   }
 
   camera.position.set(p.pos.x + bobX * 0.55, p.pos.y + p.eye + bobY + p.dip, p.pos.z);
-  camera.rotation.set(p.pitch + recoil * 0.012 + shY, p.yaw + shX, roll);
+  camera.rotation.set(p.pitch + recoil * 0.012 + shY - p.tilt, p.yaw + shX, roll + p.lean);
   if (sfx && moving) sfx.footstep(dt, p.sprinting);
 }
 
