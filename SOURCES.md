@@ -123,3 +123,11 @@ game only, and the GLB is not redistributed on its own.
 licence CC BY 4.0. Rifle model by AngelicPitFiend. Meshopt-compressed from the delivered
 `AnimatedRifle_teenjust500.glb` (7,343,836 bytes) to 5,226,944 bytes; geometry, materials and
 textures are unchanged.
+
+## Viewmodel environment (shipping)
+
+`assets/env/studio-1k.hdr` is "Photo Studio 01" from Poly Haven, licence CC0 (public domain),
+downloaded from https://polyhaven.com/a/photo_studio_01 as the 1k HDR
+(https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/photo_studio_01_1k.hdr), 1,597,273 bytes.
+It lights the held weapon only: a neutral grey studio with softboxes, so the rifle's own PBR
+materials read as they do on the Sketchfab preview instead of being washed orange by the city sky.

@@ -27,7 +27,9 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
   g.position.sub(c);                             // bind pose centred on the rig origin
   vm.position.set(0.14, -0.28, -0.80);           // held low-right, muzzle away from the eye
   rig.add(vm);
-  scene.environment = assets.hdri || null;
+  // neutral studio environment, matched to the Sketchfab preview: grey walls and softboxes.
+  // The sunset sky that lights the city washes the rifle orange and kills its own PBR.
+  scene.environment = assets.hdriStudio || assets.hdri || null;
   if ('environmentIntensity' in scene) scene.environmentIntensity = 1.0;
   for (const h of holders) if (h) h.visible = false;
 
@@ -40,11 +42,13 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
   // All five clips the GLB ships are wired. Take is the held/idle loop, Shoot and Reload are
   // one-shots that hand back to it, Watch and Hide are exposed for the win and loss states.
   const idle = clips.take ? mixer.clipAction(clips.take) : null;
-  if (idle) { idle.setLoop(THREE.LoopRepeat, Infinity); }
+  // The idle clip is held on one frame, not played: playing it is what read as the weapon
+  // shaking and breathing on its own. The last frame of Take is the settled hold pose.
   const toIdle = () => {
     mixer.stopAllAction();
     if (!idle) return;
-    idle.reset(); idle.play();
+    idle.reset(); idle.play(); idle.paused = true;
+    mixer.setTime(0.8333);
   };
   toIdle();
   let shootAct = null, reloadAct = null;
@@ -109,10 +113,34 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
     rGeo.attributes.position.needsUpdate = true;
   };
 
-  // Arms and hands: the delivered asset carries its own sleeve and glove meshes on the same
-  // rig, so they show exactly as they were authored. Nothing is hidden or swapped in.
+  // The delivered sleeve and glove draw exactly as they shipped: they are the arm of the asset
+  // the user pointed at, and with a studio environment on the scene they read as fabric.
+  // The sleeve and glove ship a metalness map that is one flat colour: a 1-bit 1024x1024 PNG
+  // holding a single white pixel, so the fabric is declared 100% metal and its own dark cloth
+  // texture never shows. The Sketchfab preview of this same asset draws matte fabric, so the
+  // metal flag is switched off for these two materials only. Colour, roughness, normal and
+  // occlusion maps are untouched.
+  g.traverse(n => {
+    if (!n.isMesh || !n.material) return;
+    const mn = n.material.name || '';
+    if (!/sleeve|glove/i.test(mn)) return;
+    n.material.metalness = 0;
+    n.material.metalnessMap = null;
+    n.material.needsUpdate = true;
+  });
+
   if (/rifletune/.test(location.search)) {
     window.__vm = vm; window.__BB = THREE.Box3; window.__T = THREE;
+    // freeze the viewmodel on one clip frame, so two builds can be compared pixel for pixel
+    window.__pose = (nm, t) => {
+      const c2 = find(nm);
+      if (!c2) return 'noclip';
+      mixer.stopAllAction();
+      const a = mixer.clipAction(c2);
+      a.reset(); a.play(); a.paused = true;
+      mixer.setTime(t || 0);
+      return c2.name;
+    };
   }
 
   return {

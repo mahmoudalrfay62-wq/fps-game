@@ -125,7 +125,11 @@ export async function loadAssets(onProgress) {
   for (const f of [tex.flagEG, tex.flagAR]) if (f) f.wrapS = f.wrapT = THREE.ClampToEdgeWrapping;
   const hdri = await new Promise(r => new RGBELoader().load(A + 'sky/sky-1k.hdr',
     t => { t.mapping = THREE.EquirectangularReflectionMapping; r(t); }, undefined, () => r(null)));
-  return { gltf: out, tex, hdri };
+  // a neutral photo-studio probe for the held weapon: the sunset sky above is the city's light,
+  // not a studio, and it paints the rifle orange instead of showing its own materials
+  const hdriStudio = await new Promise(r => new RGBELoader().load(A + 'env/studio-1k.hdr',
+    t => { t.mapping = THREE.EquirectangularReflectionMapping; r(t); }, undefined, () => r(null)));
+  return { gltf: out, tex, hdri, hdriStudio };
 }
 
 const box = new THREE.Box3();

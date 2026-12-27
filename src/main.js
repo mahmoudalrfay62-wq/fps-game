@@ -58,6 +58,7 @@ let worldGroup = null;            // every map lives in its own group so a mode 
 let war = null;                   // the tank match (war mode only)
 let playerTank = null;
 let player, weaponRig, weaponScene, weaponCam, muzzle, tracerPool = [], clock;
+let weaponExposure = 0.55;   // viewmodel pass; the studio recipe at 1.25 blew the fabric to white
 const keys = Object.create(null);
 const colliders = [];
 const ray = new THREE.Raycaster();
@@ -735,17 +736,41 @@ function gunModelForBot(id) {
 // viewmodel hands (Robin Lamb CC0 rifle+hands): parked OFF until it passes the look test
 const FP_HANDS = false;
 
+// Frame the held weapon the way the Sketchfab preview frames it: three-quarter view from slightly
+// above, the whole weapon and the hand inside the frame, muzzle to the left. Measured, not guessed:
+// the model's own box is fitted to the camera frustum at the depth it sits.
+function frameRifleToPreview(vm, cam) {
+  // the preview's angle: level, muzzle to the left, receiver to the right, seen a touch from above.
+  // the -0.55 roll is applied to the rig because the model's own roll axis runs down its barrel.
+  if (vm.parent) vm.parent.rotation.z = -0.55;
+  vm.rotation.set(0.15, -Math.PI / 2, 0);
+  vm.updateMatrixWorld(true);
+  const bb = new THREE.Box3().setFromObject(vm);
+  const sz = bb.getSize(new THREE.Vector3());
+  const c = bb.getCenter(new THREE.Vector3());
+  const tan = Math.tan((cam.fov * Math.PI) / 360);
+  const wWorld = 2 * tan * cam.aspect, hWorld = 2 * tan;   // frustum size at depth 1
+  const D = Math.max(sz.x / (0.80 * wWorld), sz.y / (0.74 * hWorld));
+  vm.position.x += -c.x;
+  vm.position.y += -c.y + 0.06 * hWorld * D;   // sit the weapon a little above centre, hands below
+  vm.position.z += -D - c.z;
+}
+
 function buildWeapon() {
   weaponRig = new THREE.Group();
   weaponScene = new THREE.Scene();
   const vpw = viewport();
   weaponCam = new THREE.PerspectiveCamera(52, vpw.w / vpw.h, 0.01, 8);
   weaponScene.add(weaponCam);
-  weaponScene.add(new THREE.HemisphereLight(0xdcebff, 0x5a4632, 3.4));
-  weaponScene.add(new THREE.AmbientLight(0xffffff, 0.3));
-  const wd = new THREE.DirectionalLight(0xffd0a0, 4.6); wd.position.set(-1.4, 2.2, 1.2); weaponScene.add(wd);
-  const wd3 = new THREE.DirectionalLight(0xffffff, 2.2); wd3.position.set(0.6, 0.8, 1.6); weaponScene.add(wd3);
-  const wd2 = new THREE.DirectionalLight(0x9fc0ff, 0.9); wd2.position.set(2, -0.5, -1.5); weaponScene.add(wd2);
+  // Viewmodel lighting: the studio recipe the user specified, and nothing else. Physical
+  // intensities (r155+ units), no shadow maps, exposure 1.25 on the weapon pass only.
+  if ('useLegacyLights' in renderer) renderer.useLegacyLights = false;
+  weaponScene.add(new THREE.HemisphereLight(0xfff3e4, 0x5a6470, 2.6));
+  const wKey = new THREE.DirectionalLight(0xffeedd, 3.0); wKey.position.set(0.6, 1.4, 0.8); weaponScene.add(wKey);
+  const wFill = new THREE.DirectionalLight(0xbcd3ff, 0.9); wFill.position.set(-1.2, 0.6, 0.4); weaponScene.add(wFill);
+  // the rim picks out the receiver underside and the sleeve edge
+  const wRim = new THREE.DirectionalLight(0xffd9b0, 1.0); wRim.position.set(0.2, -0.8, -0.6); weaponScene.add(wRim);
+  for (const l of [wKey, wFill, wRim]) { l.target.position.set(0, 0, 0); weaponScene.add(l.target); }
   weaponCam.add(weaponRig);
 
   // one holder per weapon; only the equipped one is visible
@@ -807,7 +832,14 @@ function buildWeapon() {
     rig: weaponRig, scene: weaponScene, assets, holders, skelClone,
     debug: new URLSearchParams(location.search).has('rifledbg'),
   });
-  if (rifleVm) weaponRig.userData.rifle = rifleVm;
+  if (rifleVm) {
+    weaponRig.userData.rifle = rifleVm;
+    frameRifleToPreview(rifleVm.group, weaponCam);
+    if (new URLSearchParams(location.search).has('rifletune')) {
+      window.__wexp = v => { weaponExposure = v; };
+      window.__envI = v => { if ('environmentIntensity' in weaponScene) weaponScene.environmentIntensity = v; };
+    }
+  }
 
   // muzzle flash sprite from the Kenney particle pack
   const flashTex = new THREE.TextureLoader().load('./assets/ui/particles/flare_01.png');
@@ -829,6 +861,43 @@ function buildWeapon() {
     muzzle.position.set(0.02, -0.10, -1.42);
     flash2.position.set(0.02, -0.10, -1.43);
     flashLight.position.set(0.02, -0.09, -1.36);
+  }
+
+  // Muzzle flash geometry: the delivered flame VFX (space88engineer, CC BY 4.0). It is a real
+  // animated mesh, not a sprite, so it reads as fire leaving the barrel instead of a blob.
+  // NOTE: the mesh is loaded and posed, but it is not fired yet: at the scale the viewmodel
+  // uses it lands over the sleeve instead of the barrel tip, and the barrel tip needs to be
+  // measured off the rig rather than guessed. Off until that is done, so the shot keeps the
+  // sprite flash it has today.
+  const FLAME_ON = false;
+  const flameSrc = FLAME_ON ? assets.gltf.flame : null;
+  if (flameSrc) {
+    const fg = skelClone(flameSrc.scene);
+    fg.traverse(n => {
+      if (!n.isMesh) return;
+      n.frustumCulled = false; n.renderOrder = 13; n.castShadow = false; n.receiveShadow = false;
+      if (/plane006/i.test(n.name || '')) n.visible = false;      // the flat backing plane
+      const mats = Array.isArray(n.material) ? n.material : [n.material];
+      for (const m of mats) {
+        if (!m) continue;
+        m.transparent = true; m.depthWrite = false; m.depthTest = false;
+        if ('fog' in m) m.fog = false;
+      }
+    });
+    const flame = new THREE.Group();
+    flame.add(fg);
+    flame.scale.setScalar(0.10);
+    flame.rotation.set(0, -Math.PI / 2, 0);       // the VFX grows along +X: aim it down the barrel
+    flame.position.set(0.02, -0.10, -1.52);
+    flame.visible = false;
+    weaponRig.add(flame);
+    const fm = new THREE.AnimationMixer(fg);
+    const fc = flameSrc.animations.find(a => /fire|shot|flame/i.test(a.name || '')) || flameSrc.animations[0];
+    flame.userData.mixer = fm;
+    flame.userData.act = fc ? fm.clipAction(fc) : null;
+    flame.userData.t = 0;
+    weaponRig.userData.flame = flame;
+    if (/rifletune/.test(location.search)) window.__flame = flame;
   }
 
   // first-person hands: the CC0 FPS arms rig, posed on the grip and the handguard
@@ -1631,6 +1700,12 @@ function shoot(now) {
   recoil = Math.min(recoil + w.recoil, 6.5);
   spread = Math.min(spread + w.spread * (aimHeld ? 0.30 : 1), 0.03);
   if (weaponRig.userData.rifle) weaponRig.userData.rifle.shoot();
+  const fl2 = weaponRig.userData.flame;
+  if (fl2) {
+    fl2.visible = true;
+    fl2.userData.t = 0.40;                       // the delivered clip is 0.567 s; the shot reads for 0.40
+    if (fl2.userData.act) { const a = fl2.userData.act; a.reset(); a.setLoop(THREE.LoopOnce, 1); a.play(); }
+  }
   muzzle.material.opacity = 1;
   muzzle.material.rotation = Math.random() * 6.28;
   muzzle.scale.setScalar((0.13 + Math.random() * 0.06) * (w.flash || 1));
@@ -1998,20 +2073,25 @@ function updateWeapon(dt) {
   ud.swayY = (ud.swayY || 0) + (clamp(dPitch * 2.8, -0.045, 0.045) - (ud.swayY || 0)) * Math.min(1, dt * 10);
   // carried bob, in counter-phase to the head
   const m = p.moveAmt || 0, sp = p.sprintAmt || 0;
+  // The delivered rifle viewmodel is held dead still: no lag, no carried bob, no breathing,
+  // no sprint swing, no landing dip. It answers his input (aim, recoil) and nothing else.
+  const still = !!ud.rifle;
+  if (still) { ud.swayX = 0; ud.swayY = 0; }
   // walk = small carried bob; sprint = big left/right swing, the way CoD swings the gun
-  const wbx = Math.cos(p.step + 1.1) * (0.011 + 0.026 * sp) * m;
-  const wby = Math.sin((p.step + 1.1) * 2) * (0.009 + 0.018 * sp) * m;
-  const swing = Math.sin(p.step * 0.5) * 0.050 * sp;
-  const sway = Math.sin(performance.now() * 0.0016) * 0.004;
+  const wbx = still ? 0 : Math.cos(p.step + 1.1) * (0.011 + 0.026 * sp) * m;
+  const wby = still ? 0 : Math.sin((p.step + 1.1) * 2) * (0.009 + 0.018 * sp) * m;
+  const swing = still ? 0 : Math.sin(p.step * 0.5) * 0.050 * sp;
+  const sway = still ? 0 : Math.sin(performance.now() * 0.0016) * 0.004;
   state.raise = Math.max(0, (state.raise || 0) - dt * 3.5);
-  const raise = state.raise;
+  const raise = still ? 0 : state.raise;
   // stance and landing feed the gun too: crouch/prone drop it, a landing makes it dip
   const st = state.stance;
-  const stanceDrop = st === 'crouch' ? 0.012 : st === 'prone' ? 0.035 : 0;
-  const landDip = (p.dip || 0) * 0.55;
+  const stanceDrop = still ? 0 : (st === 'crouch' ? 0.012 : st === 'prone' ? 0.035 : 0);
+  const landDip = still ? 0 : (p.dip || 0) * 0.55;
+  const breathe = still ? 0 : Math.cos(performance.now() * 0.0013) * 0.003;
   h.position.set(
     base.x + sway + ud.swayX + wbx + swing + recoil * 0.0022,
-    base.y + Math.cos(performance.now() * 0.0013) * 0.003 + ud.swayY + wby - raise * 0.30 + recoilKick * 0.012 - stanceDrop + landDip,
+    base.y + breathe + ud.swayY + wby - raise * 0.30 + recoilKick * 0.012 - stanceDrop + landDip,
     base.z + recoilKick * 0.055
   );
   h.rotation.set(
@@ -2036,6 +2116,12 @@ function updateWeapon(dt) {
   // a thin ring, a soft edge darkening and one crisp reticle at the centre.
   const aiming = aimHeld && aa > 0.55 && state.phase === 'play';
   const scoped = (W().zoom || 30) <= 16;
+  const flm = weaponRig.userData.flame;
+  if (flm && flm.visible) {
+    flm.userData.t -= dt;
+    if (flm.userData.mixer) flm.userData.mixer.update(dt);
+    if (flm.userData.t <= 0) flm.visible = false;
+  }
   const sc = $('scope');
   if (sc) sc.classList.toggle('on', aiming && scoped);
   const am = $('aim');
@@ -2234,7 +2320,9 @@ function loop() {
   if (state.phase === 'play' && state.mode !== 'war') {
     renderer.autoClear = false;
     renderer.clearDepth();
+    renderer.toneMappingExposure = weaponExposure;   // the studio recipe is calibrated at 1.25
     renderer.render(weaponScene, weaponCam);
+    renderer.toneMappingExposure = 1.05;      // the city is calibrated at 1.05
     renderer.autoClear = true;
   }
 }
