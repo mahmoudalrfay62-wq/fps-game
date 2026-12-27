@@ -742,7 +742,40 @@ const FP_HANDS = false;
 function placeRifleForward(vm) {
   if (vm.parent) vm.parent.rotation.z = 0;
   vm.rotation.set(0, Math.PI + 0.20, 0);   // barrel away from the eye, angled a little to the left
-  vm.position.set(0.34, -0.34, -1.02);     // lower right, well back from the lens, sunk below the bottom edge
+  vm.position.set(0.34, -0.24, -1.02);     // lower right, back from the lens, muzzle clear of the bottom edge
+}
+
+/** Where the barrel actually ends: the forward-most point of the gun geometry, measured in the
+ *  rig's own space, so the flash cannot drift off the barrel again. The sleeve and the glove are
+ *  left out of it; the barrel axis is the viewmodel's own +Z turned into the rig. */
+function measureMuzzle(vm, rig) {
+  const dir = new THREE.Vector3(0, 0, 1).applyQuaternion(vm.quaternion).normalize();
+  vm.updateMatrixWorld(true); rig.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(rig.matrixWorld).invert();
+  const M = new THREE.Matrix4(), v = new THREE.Vector3();
+  let best = -Infinity; const pts = [];
+  vm.traverse(n => {
+    if (!n.isMesh || !n.geometry || !n.geometry.attributes.position) return;
+    const mn = (n.material && n.material.name) || '';
+    if (/sleeve|glove|crosshair/i.test(mn)) return;
+    const pos = n.geometry.attributes.position;
+    M.multiplyMatrices(inv, n.matrixWorld);
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i);
+      if (n.isSkinnedMesh && n.applyBoneTransform) n.applyBoneTransform(i, v);
+      v.applyMatrix4(M);
+      const d = v.dot(dir);
+      if (d > best) best = d;
+      pts.push(v.x, v.y, v.z, d);
+    }
+  });
+  if (!pts.length) return null;
+  // the muzzle face: everything sitting in the last 2 cm of the barrel
+  let sx = 0, sy = 0, sz = 0, c = 0;
+  for (let i = 0; i < pts.length; i += 4) {
+    if (pts[i + 3] > best - 0.02) { sx += pts[i]; sy += pts[i + 1]; sz += pts[i + 2]; c++; }
+  }
+  return { p: new THREE.Vector3(sx / c, sy / c, sz / c), dir };
 }
 
 function buildWeapon() {
@@ -824,6 +857,8 @@ function buildWeapon() {
   if (rifleVm) {
     weaponRig.userData.rifle = rifleVm;
     placeRifleForward(rifleVm.group);
+    const mz = measureMuzzle(rifleVm.group, weaponRig);
+    if (mz) weaponRig.userData.muzzle = mz;
     if (new URLSearchParams(location.search).has('rifletune')) {
       window.__wexp = v => { weaponExposure = v; };
       window.__envI = v => { if ('environmentIntensity' in weaponScene) weaponScene.environmentIntensity = v; };
@@ -833,12 +868,12 @@ function buildWeapon() {
   // muzzle flash sprite from the Kenney particle pack
   const flashTex = new THREE.TextureLoader().load('./assets/ui/particles/flare_01.png');
   if (assets && assets.tex) assets.tex.flare = flashTex;   // impacts reuse the same downloaded sprite
-  const mat = new THREE.SpriteMaterial({ map: flashTex, color: 0xffd9a0, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0 });
+  const mat = new THREE.SpriteMaterial({ map: flashTex, color: 0xffd9a0, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, depthTest: false, opacity: 0 });
   muzzle = new THREE.Sprite(mat);
   muzzle.scale.setScalar(0.14);
   weaponRig.add(muzzle);
   // a second, wider sprite at right angles: reads as a star instead of a blob
-  const mat2 = new THREE.SpriteMaterial({ map: flashTex, color: 0xfff0c8, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0 });
+  const mat2 = new THREE.SpriteMaterial({ map: flashTex, color: 0xfff0c8, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, depthTest: false, opacity: 0 });
   const flash2 = new THREE.Sprite(mat2);
   flash2.scale.setScalar(0.2);
   weaponRig.add(flash2);
@@ -847,46 +882,8 @@ function buildWeapon() {
   weaponRig.add(flashLight);
   weaponRig.userData.flashLight = flashLight;
   if (weaponRig.userData.rifle) {
-    muzzle.position.set(0.02, -0.10, -1.42);
-    flash2.position.set(0.02, -0.10, -1.43);
-    flashLight.position.set(0.02, -0.09, -1.36);
-  }
-
-  // Muzzle flash geometry: the delivered flame VFX (space88engineer, CC BY 4.0). It is a real
-  // animated mesh, not a sprite, so it reads as fire leaving the barrel instead of a blob.
-  // NOTE: the mesh is loaded and posed, but it is not fired yet: at the scale the viewmodel
-  // uses it lands over the sleeve instead of the barrel tip, and the barrel tip needs to be
-  // measured off the rig rather than guessed. Off until that is done, so the shot keeps the
-  // sprite flash it has today.
-  const FLAME_ON = false;
-  const flameSrc = FLAME_ON ? assets.gltf.flame : null;
-  if (flameSrc) {
-    const fg = skelClone(flameSrc.scene);
-    fg.traverse(n => {
-      if (!n.isMesh) return;
-      n.frustumCulled = false; n.renderOrder = 13; n.castShadow = false; n.receiveShadow = false;
-      if (/plane006/i.test(n.name || '')) n.visible = false;      // the flat backing plane
-      const mats = Array.isArray(n.material) ? n.material : [n.material];
-      for (const m of mats) {
-        if (!m) continue;
-        m.transparent = true; m.depthWrite = false; m.depthTest = false;
-        if ('fog' in m) m.fog = false;
-      }
-    });
-    const flame = new THREE.Group();
-    flame.add(fg);
-    flame.scale.setScalar(0.10);
-    flame.rotation.set(0, -Math.PI / 2, 0);       // the VFX grows along +X: aim it down the barrel
-    flame.position.set(0.02, -0.10, -1.52);
-    flame.visible = false;
-    weaponRig.add(flame);
-    const fm = new THREE.AnimationMixer(fg);
-    const fc = flameSrc.animations.find(a => /fire|shot|flame/i.test(a.name || '')) || flameSrc.animations[0];
-    flame.userData.mixer = fm;
-    flame.userData.act = fc ? fm.clipAction(fc) : null;
-    flame.userData.t = 0;
-    weaponRig.userData.flame = flame;
-    if (/rifletune/.test(location.search)) window.__flame = flame;
+    flash2.position.copy(muzzle.position);
+    flashLight.position.copy(muzzle.position);
   }
 
   // first-person hands: the CC0 FPS arms rig, posed on the grip and the handguard
@@ -1028,6 +1025,8 @@ function applyWeaponBase(i) {
   const r = w.rot || [0, 0, 0];
   weaponRig.userData.baseRot = new THREE.Euler(0.025 + r[0], -0.085 + r[1], 0.02 + r[2]);
   if (muzzle) muzzle.position.set(w.pos[0] + 0.004, w.pos[1] + 0.035, w.pos[2] - w.len * 0.62);
+  const mzp = weaponRig.userData.muzzle;
+  if (mzp && muzzle) muzzle.position.copy(mzp.p);   // the rifle's own muzzle, measured off the rig
   const fl = weaponRig.userData.flashLight;
   if (fl && muzzle) fl.position.copy(muzzle.position);
 }
@@ -1697,7 +1696,7 @@ function shoot(now) {
   }
   muzzle.material.opacity = 1;
   muzzle.material.rotation = Math.random() * 6.28;
-  muzzle.scale.setScalar((0.13 + Math.random() * 0.06) * (w.flash || 1));
+  muzzle.scale.setScalar((0.22 + Math.random() * 0.08) * (w.flash || 1));
   const fl = weaponRig.userData.flashLight;
   fl.intensity = 13 * (w.flash || 1);
   fl.distance = 10;
@@ -1705,7 +1704,7 @@ function shoot(now) {
     const f2 = weaponRig.userData.flash2;
     f2.material.opacity = 0.85;
     f2.material.rotation = Math.random() * 6.28;
-    f2.scale.setScalar((0.20 + Math.random() * 0.08) * (w.flash || 1));
+    f2.scale.setScalar((0.32 + Math.random() * 0.12) * (w.flash || 1));
   }
   if (sfx) sfx.shot();
 

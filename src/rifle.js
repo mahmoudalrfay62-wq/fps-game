@@ -129,6 +129,14 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
     n.material.needsUpdate = true;
   });
 
+  // The support arm's sleeve lies across the muzzle: it hid the barrel tip, and with it every
+  // flash fired at the tip. The glove stays on the grip, so the weapon is still held by a hand
+  // and the arm is a suggestion at the edge of the frame instead of a mass over the barrel.
+  g.traverse(n => {
+    if (!n.isMesh || !n.material) return;
+    if (/sleeve/i.test(n.material.name || '')) n.visible = false;
+  });
+
   if (/rifletune/.test(location.search)) {
     window.__vm = vm; window.__BB = THREE.Box3; window.__T = THREE;
     // freeze the viewmodel on one clip frame, so two builds can be compared pixel for pixel
