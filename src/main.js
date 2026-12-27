@@ -24,7 +24,7 @@ const CFG = {
 // near/far/minMul: damage falls off between near and far metres, down to minMul of the base.
 // auto:false means one shot per press. zoom: scope field of view when aiming.
 const WEAPONS = [
-  { id:'mpx',    name:'MPX',  hands:true, glb:'mpx',       len:0.47, pos:[0.180,-0.225,-0.60], rot:[0, -Math.PI/2, 0], vs:0.74, dmg:24, rpm:750, mag:30, reserve:150, reload:2.05, kick:1.00, spread:0.0042, recoil:0.9,
+  { id:'mpx',    name:'RIFLE',  hands:true, glb:'mpx',       len:0.47, pos:[0.180,-0.225,-0.60], rot:[0, -Math.PI/2, 0], vs:0.74, dmg:24, rpm:750, mag:30, reserve:150, reload:2.05, kick:1.00, spread:0.0042, recoil:0.9,
     near:16, far:48, minMul:0.45, headMul:2.2, auto:true,  zoom:30, sfx:'smg' },
   { id:'p320',   name:'P320', glb:'p320',      len:0.30, pos:[0.170,-0.215,-0.46], rot:[0, -Math.PI/2, 0], dmg:32, rpm:430, mag:17, reserve:102, reload:1.55, kick:1.15, spread:0.0060, recoil:1.1, vs:0.62,
     near:12, far:40, minMul:0.50, headMul:2.6, auto:false, zoom:32, sfx:'pistol' },
