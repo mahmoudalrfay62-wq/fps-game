@@ -94,34 +94,35 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
       // multiplied by the group scale on the next call, so the fit chased its own tail.
       let l1 = vm.userData.fitL1, l2 = vm.userData.fitL2;
       if (!l1) {
-        const cands = [];
+        // the whole weapon, not its biggest mesh: the biggest mesh is the receiver, and its own
+        // extremes put the barrel and stock outside the two points that get fitted. Sleeves and
+        // gloves are left out, or the extreme point becomes an elbow.
+        const v = new THREE.Vector3();
+        const c = new THREE.Vector3();
+        const pts = [];
+        vm.updateMatrixWorld(true);
+        const invVm = new THREE.Matrix4().copy(vm.matrixWorld).invert();
         vm.traverse(o => {
           if (!o.isMesh || !o.geometry || !o.geometry.attributes.position) return;
-          if (o.geometry.attributes.position.count < 200) return;
-          o.geometry.computeBoundingBox();
-          const dg = o.geometry.boundingBox.getSize(new THREE.Vector3()).length() * o.matrixWorld.getMaxScaleOnAxis();
-          cands.push([dg, o]);
-        });
-        cands.sort((a, b) => b[0] - a[0]);
-        const v = new THREE.Vector3();
-        for (const [, o] of cands) {
+          const mn = (o.material && o.material.name) || '';
+          if (/sleeve|glove|hand|arm/i.test(mn) || /sleeve|glove|hand|arm/i.test(o.name)) return;
           const pa = o.geometry.attributes.position;
-          const c = new THREE.Vector3();
-          const pts = [];
-          for (let i = 0; i < pa.count; i++) { v.fromBufferAttribute(pa, i); pts.push(v.clone()); c.add(v); }
-          c.multiplyScalar(1 / pts.length);
-          let b1 = pts[0], b2 = pts[0], d1 = -1, d2 = -1;
-          for (const q of pts) {
-            const d = q.distanceTo(c);
-            if (d > d1) { d2 = d1; b2 = b1; d1 = d; b1 = q; } else if (d > d2) { d2 = d; b2 = q; }
+          for (let i = 0; i < pa.count; i++) {
+            v.fromBufferAttribute(pa, i).applyMatrix4(o.matrixWorld);
+            const l = v.clone().applyMatrix4(invVm);
+            pts.push(l); c.add(l);
           }
-          if (b1.distanceTo(b2) < 1e-3) continue;
-          const w1 = b1.clone().applyMatrix4(o.matrixWorld), w2 = b2.clone().applyMatrix4(o.matrixWorld);
-          l1 = vm.worldToLocal(w1.clone()); l2 = vm.worldToLocal(w2.clone());
-          vm.userData.fitL1 = l1.clone(); vm.userData.fitL2 = l2.clone();
-          vm.userData.fitMesh = o.name || '';
-          break;
+        });
+        if (!pts.length) return { err: 'no body' };
+        c.multiplyScalar(1 / pts.length);
+        let b1 = pts[0], b2 = pts[0], d1 = -1, d2 = -1;
+        for (const q of pts) {
+          const d = q.distanceTo(c);
+          if (d > d1) { d2 = d1; b2 = b1; d1 = d; b1 = q; } else if (d > d2) { d2 = d; b2 = q; }
         }
+        l1 = b1; l2 = b2;
+        vm.userData.fitL1 = l1.clone(); vm.userData.fitL2 = l2.clone();
+        vm.userData.fitMesh = 'union:' + pts.length;
       }
       if (!l1) return { err: 'no body' };
       // targets, in the parent space the viewmodel's own transform lives in
@@ -139,13 +140,15 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
       const qB = wB.clone().sub(pp).applyQuaternion(pq.clone().invert()).divide(ps);
       const qM = wM.clone().sub(pp).applyQuaternion(pq.clone().invert()).divide(ps);
       const dp = l1.distanceTo(l2), dq = qB.distanceTo(qM);
-      const rMin = new THREE.Quaternion().setFromUnitVectors(
-        l2.clone().sub(l1).normalize(), qM.clone().sub(qB).normalize());
+      // rMin is applied in the parent space the viewmodel's transform lives in, so the axis it
+      // starts from has to be the parent-space axis, not the local one.
+      const dPar = l2.clone().sub(l1).applyQuaternion(vm.quaternion).normalize();
+      const rMin = new THREE.Quaternion().setFromUnitVectors(dPar, qM.clone().sub(qB).normalize());
       const n = qM.clone().sub(qB).normalize();
       const delta = vm.quaternion.clone().multiply(rMin.clone().invert());
       const dot = delta.x * n.x + delta.y * n.y + delta.z * n.z;
       const twist = new THREE.Quaternion(n.x * dot, n.y * dot, n.z * dot, delta.w).normalize();
-      const R = twist.clone().multiply(rMin).multiply(vm.quaternion);
+      const R = rMin.clone().multiply(vm.quaternion);
       const sc = dq / dp;
       const pNew = qB.clone().sub(l1.clone().multiplyScalar(sc).applyQuaternion(R));
       vm.quaternion.copy(R); vm.scale.setScalar(sc); vm.position.copy(pNew);
@@ -156,6 +159,66 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
         return [+q.x.toFixed(3), +q.y.toFixed(3), +q.z.toFixed(3)];
       });
       return { D, s: +sc.toFixed(5), dp: +dp.toFixed(4), mesh: vm.userData.fitMesh, chk };
+    },
+    // artist loop hooks: set the pose, read where the weapon lands in the frame
+    pose: (s, p3, q4) => {
+      vm.scale.setScalar(s);
+      if (p3) vm.position.set(p3[0], p3[1], p3[2]);
+      if (q4) vm.quaternion.set(q4[0], q4[1], q4[2], q4[3]);
+      vm.updateMatrixWorld(true);
+      return { s: vm.scale.x, p: vm.position.toArray().map(v => +v.toFixed(4)), q: vm.quaternion.toArray().map(v => +v.toFixed(4)) };
+    },
+    bbox: () => {
+      const wc = window.__wcam();
+      vm.updateMatrixWorld(true); wc.updateMatrixWorld(true);
+      // meshes only: setFromObject also swallows lights and helpers, whose bounds are huge and
+      // made every earlier fit steer on a poisoned measurement
+      const b = new THREE.Box3();
+      vm.traverse(o => { if (o.isMesh && o.geometry) { o.geometry.computeBoundingBox(); const bb = o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld); b.union(bb); } });
+      let x0 = 9, x1 = -9, y0 = 9, y1 = -9;
+      for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) {
+        const q = new THREE.Vector3(x, y, z).project(wc);
+        x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y);
+      }
+      return { x0: +x0.toFixed(3), x1: +x1.toFixed(3), y0: +y0.toFixed(3), y1: +y1.toFixed(3) };
+    },
+    // lab only: show or hide the arm, so the weapon can be placed on its own before the arm is
+    // lab only: move the arm's IK targets in world space and report where the hand ends up
+    armik: (dHand, dElbow) => {
+      const find = n => { let b = null; vm.traverse(o => { if (o.isBone && o.name === n) b = o; }); return b; };
+      const move = (b, d) => {
+        if (!b) return null;
+        const w = new THREE.Vector3(); b.getWorldPosition(w);
+        w.x += d[0]; w.y += d[1]; w.z += d[2];
+        if (b.parent) { const inv = new THREE.Matrix4().copy(b.parent.matrixWorld).invert(); w.applyMatrix4(inv); }
+        b.position.copy(w); b.updateMatrixWorld(true);
+        const out = new THREE.Vector3(); b.getWorldPosition(out);
+        return out.toArray().map(v => +v.toFixed(3));
+      };
+      const h = move(find('hand_IK_LL_05'), dHand || [0, 0, 0]);
+      const e = move(find('elbow_IK_LL_04'), dElbow || [0, 0, 0]);
+      return { hand: h, elbow: e };
+    },
+    // lab only: stop the animation and put the skeleton back on its bind pose, so a placement is
+    // not overwritten by the clip on the next frame
+    stopClip: () => {
+      if (!live || !live.mixer) return false;
+      live.mixer.stopAllAction();
+      let posed = 0;
+      vm.traverse(o => { if (o.isSkinnedMesh && o.skeleton) { o.skeleton.pose(); posed++; } });
+      vm.updateMatrixWorld(true);
+      return posed;
+    },
+    hideMesh: (name, on) => { let n = 0; vm.traverse(o => { if (o.isMesh && (o.name === name || ((o.material && o.material.name) || '') === name)) { o.visible = !on; n++; } }); return n; },
+    chain: name => { let b = null; vm.traverse(o => { if (o.isMesh && o.name === name) b = o; }); const out = []; while (b) { out.push((b.isMesh ? 'mesh:' : b.isBone ? 'bone:' : 'node:') + (b.name || b.type)); b = b.parent; } return out; },
+    sleeve: on => {
+      let n = 0;
+      vm.traverse(o => {
+        if (!o.isMesh) return;
+        const nm = ((o.material && o.material.name) || '') + '|' + (o.name || '');
+        if (/sleeve|glove|hand|arm/i.test(nm)) { o.visible = !!on; n++; }
+      });
+      return n;
     },
     tick: dt => { if (live) live.tick(dt); },
     shoot: () => { if (live) live.shoot(); },
@@ -186,6 +249,18 @@ function build(gltf, vm, rig, debug) {
     n.renderOrder = 10;
   });
   vm.add(g);
+
+  // ARM_MESHES_OUT: the sleeve and the glove are two meshes on the same skinned rig as the
+  // weapon, so they can be hidden without touching the gun. A forearm across half the frame
+  // reads worse than no arm at all, and this is the shippable frame until the arm is posed.
+  const ARM_MESHES_OUT = false;
+  if (ARM_MESHES_OUT) {
+    g.traverse(n => {
+      if (!n.isMesh) return;
+      const nm = ((n.material && n.material.name) || '') + '|' + (n.name || '');
+      if (/sleeve|glove|hand|arm/i.test(nm)) n.visible = false;
+    });
+  }
 
   // The weapon body: the biggest mesh in the file. Its material arrives with no name and no
   // base colour texture, so it renders flat white against a dark street. His reference gun is
@@ -361,6 +436,7 @@ function build(gltf, vm, rig, debug) {
   };
 
   return {
+    mixer,
     tick: dt => { mixer.update(dt); stepRain(dt); stepDrops(dt); },
     shoot: () => { shootAct = oneShot(clips.shoot); },
     // The trimmed reload beat clip is 2.10 s; the game time-scales it to fill its own window,

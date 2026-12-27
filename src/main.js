@@ -1465,7 +1465,9 @@ function landingBurst(at, strength = 1) {
   ring.position.copy(at); ring.position.y += 0.035;
   scene.add(ring);
   const t0 = performance.now();
-  const life = 260;
+  // __landSlow only exists for the capture harness: the ring lives 260 ms, which no screenshot
+  // in a software renderer can catch. It defaults to 1 and is not set in the game.
+  const life = 260 * (window.__landSlow || 1);
   const animate = () => {
     const t = Math.min(1, (performance.now() - t0) / life);
     ring.scale.setScalar(1 + t * (2.8 + strength));

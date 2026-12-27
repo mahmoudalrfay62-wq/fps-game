@@ -23,7 +23,7 @@ rm -f "$TMP"/assets/models/map-desert.glb
 rm -rf "$TMP"/assets/raw
 
 # bake the per-map spawns into src/spawns.js (skipped when it is newer than the sources)
-node tools/bake-spawns.mjs "$TMP" --force
+[ -n "$SKIP_BAKE" ] || node tools/bake-spawns.mjs "$TMP" --force
 
 # the bake added a file, so the CORE list is regenerated before the stamp
 node tools/gen-core.mjs "$TMP"
