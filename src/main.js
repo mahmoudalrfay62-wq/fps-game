@@ -169,7 +169,11 @@ async function boot() {
   const vp0 = viewport();
   document.documentElement.classList.remove('rot');
   renderer.setSize(vp0.w, vp0.h);
-  renderer.shadowMap.enabled = !Q.has('capture') && !LOW;
+  // Shadows were off on the phone path, which is the path Mahmoud actually plays: no contact
+  // darkening under a single prop, so everything floated and the maps read as flat cardboard.
+  // They are on for every path now; the low profile pays for it with a smaller shadow map and a
+  // tighter shadow camera instead of no shadows at all.
+  renderer.shadowMap.enabled = !Q.has('capture');
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
@@ -937,7 +941,6 @@ function buildWeapon() {
     holders.push(holder);
   });
   weaponRig.userData.holders = holders;
-
   const rifleVm = attachRifle({
     rig: weaponRig, scene: weaponScene, assets, holders, skelClone,
     debug: new URLSearchParams(location.search).has('rifledbg'),

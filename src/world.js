@@ -201,6 +201,47 @@ function ground(size, tex, quality, tint = 0xa8a49e) {
   return mesh;
 }
 
+
+// Contact darkening, baked once per map at build time: a soft dark decal under every prop that
+// stands on the ground, merged into ONE mesh with ONE material, so it costs a single draw call
+// and nothing per frame. Shadows alone still leave props looking pasted on, and a screen-space AO
+// pass is not something a Galaxy S8 can pay for. The decal uses a downloaded particle texture
+// (dust_01.png) tinted black, so the shape is authored, not generated.
+let contactTex = null;
+function bakeContactShadows(root, statics, opacity = 0.42) {
+  if (!contactTex) {
+    contactTex = new THREE.TextureLoader().load('./assets/ui/particles/dust_01.png');
+    contactTex.colorSpace = THREE.SRGBColorSpace;
+  }
+  const geos = [];
+  const bb = new THREE.Box3();
+  for (const o of statics) {
+    if (!o || !o.isMesh || o.name === 'city-proxy') continue;
+    bb.setFromObject(o);
+    if (!isFinite(bb.min.y) || !isFinite(bb.max.y)) continue;
+    const sz = bb.getSize(new THREE.Vector3());
+    const foot = Math.max(sz.x, sz.z);
+    if (sz.y < 0.5 || foot < 0.7 || foot > 30) continue;   // skip the ground plate and the sky
+    if (bb.min.y > 1.6) continue;                          // must actually stand on the ground
+    const q = new THREE.PlaneGeometry(foot * 1.5, foot * 1.5);
+    q.rotateX(-Math.PI / 2);
+    q.translate((bb.min.x + bb.max.x) / 2, 0.015, (bb.min.z + bb.max.z) / 2);
+    geos.push(q);
+  }
+  if (!geos.length) return null;
+  const merged = mergeGeometries(geos, false);
+  geos.forEach(g => g.dispose());
+  if (!merged) return null;
+  const m = new THREE.Mesh(merged, new THREE.MeshBasicMaterial({
+    map: contactTex, color: 0x000000, transparent: true, opacity,
+    depthWrite: false, toneMapped: false,
+  }));
+  m.renderOrder = 1;
+  m.frustumCulled = false;
+  root.add(m);
+  return m;
+}
+
 export function buildWorld(scene, assets, renderer, quality) {
   setSpawnRing(1);   // the hand-built maps are already at human scale
   const low = !!(quality && quality.low);   // weak-phone profile: fewer lights, props, effects
@@ -370,6 +411,7 @@ export function buildWorld(scene, assets, renderer, quality) {
     }
   }
 
+  try { const cs = bakeContactShadows(scene, statics); console.log('[t] contact shadows yard', cs ? 'ok' : 'none'); } catch (e) { console.warn('[t] contact shadows yard failed', e && e.message); }
   return { statics, sun, groundMesh: g, fog, env: hdri };
 }
 
@@ -521,7 +563,7 @@ const PALETTE = {
   market:    { sky: 0x7a4222, fog: [0x6b3a1e, 22, 96], sun: [0xff9a4a, 2.4],  hemi: [0xd8a878, 0x3a2a1c, 0.8],  ground: 0xb08a5c, night: false, bg: 0.20, envI: 0.35, spawn: [0, 0, 30, 0] },
   port:      { sky: 0x9fb6cc, fog: [0x9db2c6, 40, 155], sun: [0xffe0bc, 3.0], hemi: [0xc4d6ea, 0x4a4030, 0.95], ground: 0x8f8f88, night: false, bg: 0.26, envI: 0.45, spawn: [0, 0, 34, 0] },
   desert:    { sky: 0xd8b98c, fog: [0xdcc39a, 40, 190], sun: [0xfff0d0, 4.4], hemi: [0xf0dcb8, 0x8a6a3c, 0.9], ground: 0xc8a878, night: false, bg: 0.28, envI: 0.5, spawn: [0, 0, 30, 0] },
-  tokyo:     { sky: 0x101a2b, fog: [0x17243a, 8, 112], sun: [0x8da9d8, 1.15], hemi: [0x8bb8ef, 0x101522, 1.45], ground: 0x3c4657, night: true,  bg: 0.12, envI: 0.48, spawn: [0, 0, 30, 0], sunPos: [-72, 15, -30] },
+  tokyo:     { sky: 0x101a2b, fog: [0x17243a, 8, 112], sun: [0xb3c2dc, 1.55], hemi: [0x9dc0f0, 0x1a1a22, 1.95], ground: 0x3c4657, night: true,  bg: 0.12, envI: 0.52, spawn: [0, 0, 30, 0], sunPos: [-72, 15, -30] },
   garage:    { sky: 0x0c1512, fog: [0x0e1a16, 12, 80], sun: [0xb9e6cc, 2.7], hemi: [0x3a6a56, 0x17110b, 2.4], ground: 0x787b74, night: true, bg: 0.13, envI: 0.34, spawn: [0, 0, 28, 0] },
   highway:   { sky: 0x9fb3c8, fog: [0x9fb3c8, 120, 520], sun: [0xfff2dc, 3.0], hemi: [0xcfe0f2, 0x4a4a44, 1.0], ground: 0x6f7276, night: false, bg: 0.30, envI: 0.50, spawn: [0, 0, 30, 0], sunPos: [-120, 95, 40] },
   fort:      { sky: 0xc4d6e8, fog: [0xd6c6a4, 55, 190], sun: [0xfff4dc, 4.2], hemi: [0xd6e4f5, 0x8a6a3c, 0.85], ground: 0xd2ab7c, night: false, bg: 0.30, envI: 0.50, spawn: [0, 0, 26, 0] },
@@ -1027,6 +1069,9 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
       if (pick) forcedSpawn = [pick.x, pick.y + 0.05, pick.z, pick.yaw];   // on the road, not at y=0
     }
   }
+
+  // one draw call of contact darkening for the whole map, from the props already placed
+  try { const cs = bakeContactShadows(root, statics); console.log('[t] contact shadows', id, cs ? 'ok' : 'none'); } catch (e) { console.warn('[t] contact shadows failed', e && e.message); }
 
   // Pick the spawn by looking through it: stand clear of every prop, then choose the
   // facing that sees the most cover down a lane (a clear point facing empty ground is
