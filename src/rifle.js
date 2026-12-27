@@ -11,6 +11,10 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
 const MODEL_URL = './assets/models/animated-rifle.glb';
 
+// dark tactical cloth: the shipped sleeve and glove are pale, which reads as white slabs against a
+// dark street. This multiplies into the material colour only; the maps keep every fold.
+const VM_TINT = 0.42;
+
 export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
   const ar = assets.gltf.animRifle;
   if (!ar) return null;
@@ -19,14 +23,19 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
   // down +Z with +Y up, so a 180 deg yaw puts the barrel on the view axis, and lifting by
   // 34.00 * 0.03676 = 1.2498 m puts that eye exactly on the camera origin. The half metre is the
   // push along the view axis that backs the eye off the rear sight.
+  // Hip-fire placement, derived rather than dialled: the approved camera_01 solve puts the rear
+  // sight on the view axis, then the assembly is moved so that joint lands at the low-right point
+  // the Call of Duty Mobile references put it (NDC 0.40, -0.20), pitched 10 deg about that joint
+  // so the muzzle rises toward the crosshair, canted 6 deg about the bore, and pulled 0.10 m along
+  // the view axis. The quaternion and position below are that chain evaluated, not eyeballed.
   const VM_SCALE = 0.03676;
-  const VM_EYE_Y = -1.2498;
-  const VM_PUSH = 0.50;
+  const VM_POS = [0.3035, -1.2645, -0.817];
+  const VM_QUAT = [-0.0521, 0.9948, 0.087, -0.0046];
   const vm = new THREE.Group();
-  vm.rotation.set(0, Math.PI, 0);
   vm.scale.setScalar(VM_SCALE);
-  vm.position.set(0, VM_EYE_Y, -VM_PUSH);
-  vm.userData.solve = { scale: VM_SCALE, pos: vm.position.toArray(), quat: vm.quaternion.toArray() };
+  vm.position.set(VM_POS[0], VM_POS[1], VM_POS[2]);
+  vm.quaternion.set(VM_QUAT[0], VM_QUAT[1], VM_QUAT[2], VM_QUAT[3]);
+  vm.userData.solve = { scale: VM_SCALE, pos: VM_POS.slice(), quat: VM_QUAT.slice() };
   rig.add(vm);
 
   // neutral studio environment, matched to the Sketchfab preview: grey walls and softboxes.
@@ -80,6 +89,10 @@ function build(gltf, vm, rig, debug) {
     if (!/sleeve|glove/i.test(mn)) return;
     n.material.metalness = 0;
     n.material.metalnessMap = null;
+    // the shipped sleeves are pale, which reads as white slabs against a dark street: tint the
+    // cloth dark and slightly cool. The colour map, roughness, normal and occlusion are untouched,
+    // so the fabric keeps its folds and only its value changes.
+    if (VM_TINT !== 1) n.material.color = new THREE.Color(VM_TINT * 0.92, VM_TINT * 0.95, VM_TINT);
     n.material.needsUpdate = true;
   });
 
