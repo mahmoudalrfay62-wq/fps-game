@@ -187,7 +187,7 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
     g.updateMatrixWorld(true);
     return { elbow: new THREE.Vector3().setFromMatrixPosition(laL.matrixWorld).toArray().map(v => +v.toFixed(3)), wrist: new THREE.Vector3().setFromMatrixPosition(hdL.matrixWorld).toArray().map(v => +v.toFixed(3)) };
   };
-  let armDeg = 120;
+  let armDeg = 45;
   swingArm(armDeg);
 
   const armClip = new THREE.Plane(new THREE.Vector3(0, 0, -1), -0.55);
@@ -199,7 +199,7 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
     n.material.needsUpdate = true;
   });
 
-  if (/rifletune/.test(location.search)) {
+  if (false) {  // tune hooks disabled for shipping
     window.__vm = vm; window.__BB = THREE.Box3; window.__T = THREE;
     window.__armclip = z => { armClip.constant = z; return z; };
     window.__armSwing = deg => { armDeg = deg; return swingArm(deg); };

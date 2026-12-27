@@ -744,7 +744,8 @@ const FP_HANDS = false;
 function placeRifleForward(vm) {
   if (vm.parent) vm.parent.rotation.z = 0;
   vm.rotation.set(0, Math.PI + 0.06, 0);   // barrel away from the eye, square down the view
-  vm.position.set(0.34, -0.24, -0.80);     // lower right, back from the lens, muzzle clear of the bottom edge
+  vm.position.set(-0.06, -0.10, -0.68);    // centred in the frame: the body stands under the
+                                           // crosshair, forearms from both bottom corners
   vm.userData.home = { p: vm.position.clone(), r: vm.rotation.clone() };
 }
 
@@ -786,7 +787,7 @@ function buildWeapon() {
   weaponRig = new THREE.Group();
   weaponScene = new THREE.Scene();
   const vpw = viewport();
-  weaponCam = new THREE.PerspectiveCamera(48, vpw.w / vpw.h, 0.01, 8);
+  weaponCam = new THREE.PerspectiveCamera(44, vpw.w / vpw.h, 0.01, 8);
   weaponScene.add(weaponCam);
   // Viewmodel lighting: the studio recipe the user specified, and nothing else. Physical
   // intensities (r155+ units), no shadow maps, exposure 1.25 on the weapon pass only.
