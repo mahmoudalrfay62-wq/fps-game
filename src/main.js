@@ -89,6 +89,41 @@ async function boot() {
   renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: !LOW, powerPreference: 'high-performance' });
   // ?perf=1 exposes a read-only snapshot of what the frame actually costs. Used by the
   // measurement harness; it changes nothing about how the game draws.
+  // ?perf=1 also exposes three throwaway render modes used to find what a map actually
+  // spends its frame on: flat shading, no textures, or back to normal.
+  if (new URLSearchParams(location.search).has('perf')) {
+    window.__diag = (mode) => {
+      let n = 0;
+      const flat = new THREE.MeshBasicMaterial({ color: 0x8a8f98 });
+      scene.traverse(o => {
+        if (!o.isMesh || o.name === 'city-proxy') return;
+        if (!o.userData.__om) o.userData.__om = o.material;
+        if (mode === 'flat') { o.material = flat; n++; }
+        else if (mode === 'notex') {
+          const m = o.userData.__om;
+          const mats = Array.isArray(m) ? m : [m];
+          for (const mm of mats) { if (mm && mm.map) { mm.map = null; mm.needsUpdate = true; } }
+          n++;
+        } else if (mode === 'off') { o.material = o.userData.__om; n++; }
+        else if (mode === 'half') { if (o.name !== 'city-proxy' && (n++ % 2)) o.visible = false; }
+        else if (mode === 'lambert') {
+          const m = o.userData.__om; const mats = Array.isArray(m) ? m : [m];
+          const lm = mats.map(mm => {
+            const l = new THREE.MeshLambertMaterial({ color: mm && mm.color ? mm.color : 0xffffff, map: mm && mm.map ? mm.map : null });
+            return l;
+          });
+          o.material = Array.isArray(m) ? lm : lm[0]; n++;
+        }
+      });
+      return n;
+    };
+    window.__diagRes = (k) => {
+      renderer.setPixelRatio(k);
+      const vp = viewport();
+      renderer.setSize(vp.w, vp.h);
+      return k;
+    };
+  }
   if (new URLSearchParams(location.search).has('perf')) {
     window.__perf = () => {
       const tex = new Set(); let texBytes = 0;
@@ -1075,11 +1110,13 @@ async function loadWorld(kind) {
   scene.fog = world.fog || new THREE.Fog(0x4a3d33, 34, 120);
   // draw no further than the fog: on a software renderer every extra triangle past the
   // fog wall costs a frame it never earns back
+  if (rain) { scene.remove(rain.lines); rain.geometry && rain.geometry.dispose(); rain = null; }
   if (camera && scene.fog && scene.fog.isFog) {
     camera.far = Math.max(80, scene.fog.far + 15);
     camera.updateProjectionMatrix();
   }
   colliders.push(...world.statics);
+  if (kind === 'tokyo' || kind === 'desert') { wetCity(); addRain(); }
   // the player collides with the map through the BVH collider list, so rebuild it after a swap
   if (bots) { bots.colliders = colliders; }
 }
@@ -2003,10 +2040,137 @@ function simulate(dt) {
   updateTracers(dt);
 }
 
+// ------------------------------------------------------------------ rain
+// A cheap rain volume that rides with the camera: line streaks recycled in a box around the
+// player, plus a wet pass over the city materials so the asphalt and facades pick up the
+// neon instead of reading like dry concrete.
+let rain = null;
+function addRain() {
+  if (rain) return;
+  const N = 2600;
+  const pos = new Float32Array(N * 6);
+  const vel = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    const x = (Math.random() - 0.5) * 34, y = Math.random() * 22, z = (Math.random() - 0.5) * 34;
+    const len = 0.8 + Math.random() * 1.2;
+    pos[i * 6] = x; pos[i * 6 + 1] = y; pos[i * 6 + 2] = z;
+    pos[i * 6 + 3] = x + 0.05; pos[i * 6 + 4] = y - len; pos[i * 6 + 5] = z;
+    vel[i] = 22 + Math.random() * 12;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const m = new THREE.LineBasicMaterial({ color: 0xd6e6f7, transparent: true, opacity: 0.55,
+    blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, fog: false });
+  const lines = new THREE.LineSegments(g, m);
+  lines.frustumCulled = false;
+  lines.renderOrder = 2;
+  scene.add(lines);
+  rain = { lines, pos, vel, N };
+  console.log('[r] rain on', N);
+}
+function updateRain(dt) {
+  if (!rain) return;
+  const { pos, vel, N, lines } = rain;
+  for (let i = 0; i < N; i++) {
+    let y = pos[i * 6 + 1] - vel[i] * dt;
+    if (y < 0) y += 22;
+    const len = 0.45 + (vel[i] - 22) / 12 * 0.75;
+    pos[i * 6 + 1] = y;
+    pos[i * 6 + 4] = y - len;
+  }
+  lines.position.set(camera.position.x, 0, camera.position.z);
+  lines.geometry.attributes.position.needsUpdate = true;
+}
+function wetCity() {
+  if (!worldGroup) return 0;
+  let n = 0;
+  worldGroup.traverse(o => {
+    if (!o.isMesh || o.name === 'city-proxy') return;
+    const m = o.material;
+    if (!m) return;
+    for (const mm of (Array.isArray(m) ? m : [m])) {
+      if (!mm) continue;
+      if (mm.roughness != null) { mm.roughness = Math.min(mm.roughness, 0.22); mm.metalness = Math.max(mm.metalness || 0, 0.35); mm.envMapIntensity = 1.6; mm.needsUpdate = true; n++; }
+      else if (mm.shininess != null) { mm.shininess = 80; mm.specular = new THREE.Color(0x46525e); mm.needsUpdate = true; n++; }
+    }
+  });
+  return n;
+}
+
+// ------------------------------------------------------------------ quality governor
+// Measured on a software renderer: Tokyo's frame time is per-pixel shading, not triangles
+// (hiding half the city changed nothing; halving the resolution and simplifying materials
+// changed everything). So the game steps itself down until the frame holds: render scale
+// first, then a cheaper material path, then the floor of the render scale.
+let qStep = 0, qFrames = 0, qTime = 0;
+const Q_STEPS = ['full', 'render 0.7', 'simple materials', 'render 0.5'];
+function applyQualityStep(step) {
+  const vp = viewport();
+  if (step === 1) { renderer.setPixelRatio(0.7); renderer.setSize(vp.w, vp.h); }
+  if (step === 2) simplifyWorldMaterials();
+  if (step === 3) { renderer.setPixelRatio(0.6); renderer.setSize(vp.w, vp.h); }
+  console.log('[q] step', step, Q_STEPS[step] || '');
+}
+function simplifyWorldMaterials() {
+  // Phong, not Lambert: it keeps a specular highlight, so wet asphalt and glass still catch
+  // the street lights, at a fraction of the per-pixel cost of the standard PBR path. Base
+  // colour and emissive maps stay, which is what carries the neon.
+  const cache = new Map();
+  let n = 0;
+  if (!worldGroup) return 0;
+  worldGroup.traverse(o => {
+    if (!o.isMesh || o.name === 'city-proxy') return;
+    const m = o.material;
+    if (!m) return;
+    const conv = (Array.isArray(m) ? m : [m]).map(mm => {
+      if (!mm || mm.isMeshPhongMaterial || mm.isMeshBasicMaterial || mm.isMeshLambertMaterial) return mm;
+      if (cache.has(mm)) return cache.get(mm);
+      const glossy = mm.roughness != null ? 1 - mm.roughness : 0.4;
+      const l = new THREE.MeshPhongMaterial({
+        color: mm.color ? mm.color.clone() : 0xffffff,
+        map: mm.map || null,
+        emissive: mm.emissive ? mm.emissive.clone() : 0x000000,
+        emissiveMap: mm.emissiveMap || null,
+        emissiveIntensity: Math.min(2.2, (mm.emissiveIntensity != null ? mm.emissiveIntensity : 1) * 1.35),
+        specular: new THREE.Color(0x2a3038).multiplyScalar(0.4 + glossy * 0.9),
+        shininess: 18 + glossy * 70,
+        transparent: !!mm.transparent,
+        opacity: mm.opacity != null ? mm.opacity : 1,
+        side: mm.side,
+        alphaTest: mm.alphaTest || 0,
+      });
+      cache.set(mm, l); n++;
+      return l;
+    });
+    o.material = Array.isArray(m) ? conv : conv[0];
+  });
+  // the environment map only lights standard materials, so put the light back by hand
+  scene.traverse(o => { if (o.isHemisphereLight) o.intensity *= 1.25; if (o.isDirectionalLight) o.intensity *= 1.12; });
+  return n;
+}
+const Q_FORCE = new URLSearchParams(location.search).get('q');
+let qLast = 0;
+function qualityTick() {
+  if (Q_FORCE !== null && qStep < 99) { qStep = 99; const n = Number(Q_FORCE) || 0; if (n) applyQualityStep(n); return; }
+  if (qStep >= 3 || state.phase !== 'play' || state.mode === 'war') return;
+  const now = performance.now();
+  if (!qLast) { qLast = now; return; }
+  qFrames++;
+  const el = (now - qLast) / 1000;
+  if (el < 2.5) return;
+  const fps = qFrames / el;
+  qFrames = 0; qLast = now;
+  if (fps >= 24) { qStep = 3; return; }        // holding: stop sampling
+  qStep++;
+  applyQualityStep(qStep);
+}
+
 function loop() {
   requestAnimationFrame(loop);
   if (state.freeze) { clock.getDelta(); return; }   // a manual render is on screen (screenshots)
   const dt = Math.min(clock.getDelta(), 0.05);
+  qualityTick();
+  updateRain(dt);
   simulate(dt);
   renderer.autoClear = true;
   renderer.render(scene, camera);
