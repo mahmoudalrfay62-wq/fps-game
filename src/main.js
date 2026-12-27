@@ -19,7 +19,7 @@ const CFG = {
   walk: 5.4, sprint: 8.2, crouchSpeed: 2.6,
   jump: 6.6, gravity: 22, coyote: 0.12, jumpBuf: 0.15,
   magSize: 30, reserve: 150, rpm: 750, damage: 26, headMul: 2.4,
-  reloadTime: 2.05, matchTime: 300, scoreToWin: 30,
+  reloadTime: 2.2, matchTime: 300, scoreToWin: 30,
 };
 
 // near/far/minMul: damage falls off between near and far metres, down to minMul of the base.
@@ -344,7 +344,24 @@ function initCharPreview() {
   const key = new THREE.DirectionalLight(0xfff2df, 1.9); key.position.set(1.6, 3.2, 2.4); sc.add(key);
   const rim = new THREE.DirectionalLight(0x6f9fe0, 1.15); rim.position.set(-2.4, 1.8, -2.0); sc.add(rim);
   const model = skelClone(src.scene);
-  model.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = false; o.receiveShadow = false; } });
+  // The delivered hero model ships a multicoloured kit: pink, green, yellow and blue armour
+  // plates. The menu shows one soldier, so every mesh gets a clone of its own material with the
+  // colour map dropped and a single military palette applied. Shape, pose and position unchanged.
+  const pal = [0x4a5140, 0x6b6a52, 0x3a3d3a, 0x55584a, 0x2f3230, 0x60634f];
+  let pk = 0;
+  model.traverse(o => {
+    if (!o.isMesh) return;
+    o.frustumCulled = false; o.castShadow = false; o.receiveShadow = false;
+    const one = mat => {
+      const mm = mat.clone();
+      mm.map = null; mm.color = new THREE.Color(pal[pk++ % pal.length]);
+      mm.roughness = 0.92; mm.metalness = 0.06;
+      if (mm.emissive) mm.emissive.setHex(0x000000);
+      mm.needsUpdate = true;
+      return mm;
+    };
+    o.material = Array.isArray(o.material) ? o.material.map(one) : one(o.material);
+  });
   model.updateMatrixWorld(true);
   const b = new THREE.Box3().setFromObject(model);
   const sz = b.getSize(new THREE.Vector3());
@@ -1803,6 +1820,17 @@ function wireUI() {
       mp.appendChild(b);
     }
   }
+  // CoD-style list: one selected row, driven by pointer, touch and keyboard focus.
+  const rows = Array.from(document.querySelectorAll('#menuList .row'));
+  const setSel = i => rows.forEach((r, k) => r.classList.toggle('sel', k === i));
+  rows.forEach((r, i) => {
+    r.addEventListener('pointerenter', () => setSel(i));
+    r.addEventListener('focus', () => setSel(i));
+    r.addEventListener('touchstart', () => setSel(i), { passive: true });
+  });
+  setSel(0);
+  const bm = $('btnMap');
+  if (bm) bm.onclick = () => { setSel(2); startMatch('solo', false, 'tokyo'); };
   $('btnHost').onclick = () => hostRoom();
   $('btnAgain').onclick = () => { $('endScreen').classList.add('hidden'); resetMatch(); startMatch('solo'); };
   $('btnRefresh').onclick = () => refreshRooms();
@@ -1876,6 +1904,10 @@ if (false) {  // verification hooks disabled for shipping
     return { x0: Math.round(x0), y0: Math.round(y0), x1: Math.round(x1), y1: Math.round(y1), w: Math.round(x1 - x0), h: Math.round(y1 - y0) };
   };
   window.__hideW = on => { weaponRig.visible = !on; return true; };
+  window.__pp = () => player ? { p: [+player.pos.x.toFixed(2), +player.pos.y.toFixed(2), +player.pos.z.toFixed(2)],
+    v: [+player.vel.x.toFixed(2), +player.vel.y.toFixed(2), +player.vel.z.toFixed(2)], onGround: player.onGround } : null;
+  window.__doReload = () => { state.ammo = 4; updateHud(); reload(); return { ammo: state.ammo, reloading: state.reloading }; };
+  window.__clips = () => { const rv = weaponRig.userData.rifle; return rv && rv.clips ? rv.clips : null; };
   window.__look = (yaw, pitch) => { if (yaw != null) player.yaw = yaw; if (pitch != null) player.pitch = pitch; return [+player.yaw.toFixed(2), +player.pitch.toFixed(2)]; };
   window.__proj = (x, y, z) => {
     const v = new THREE.Vector3(x, y, z).project(weaponCam);

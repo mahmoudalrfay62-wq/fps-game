@@ -193,6 +193,10 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
     if (!/sleeve|glove/i.test(mn)) return;
     n.material.metalness = 0;
     n.material.metalnessMap = null;
+    // The sleeve is an open tube. Drawing both sides closed the see-through but lit the inside
+    // surface, which still reads as looking into the sleeve. Front faces only, with the dark end
+    // plugs behind the rim, is what makes the opening read as closed fabric.
+    n.material.side = THREE.FrontSide;
     n.material.needsUpdate = true;
   });
 
@@ -232,8 +236,36 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
     g.updateMatrixWorld(true);
     return true;
   };
-  let armDeg = 118;
+  let armDeg = 96;
   swingArm(armDeg);
+
+  // A dark inner surface inside the wrist end of the sleeve, so the tube reads as fabric with
+  // something inside it rather than as a hollow shell, from any pitch.
+  const capMat = new THREE.MeshStandardMaterial({ color: 0x121418, roughness: 1, metalness: 0, side: THREE.DoubleSide });
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10), capMat);
+  cap.renderOrder = 10; cap.frustumCulled = false;
+  vm.add(cap);
+  // a second, larger plug deeper up the forearm: any sightline that gets past the wrist still
+  // lands on matte fabric instead of the far side of the tube
+  const cap2 = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10), capMat);
+  cap2.renderOrder = 10; cap2.frustumCulled = false;
+  vm.add(cap2);
+  const _cw = new THREE.Vector3(), _ce = new THREE.Vector3(), _cd = new THREE.Vector3();
+  const placeCap = () => {
+    if (!hdL || !laL) { cap.visible = false; cap2.visible = false; return; }
+    g.updateMatrixWorld(true);
+    _cw.setFromMatrixPosition(hdL.matrixWorld);
+    _ce.setFromMatrixPosition(laL.matrixWorld);
+    _cd.subVectors(_ce, _cw).normalize();
+    const p = _cw.clone().addScaledVector(_cd, 1.1);
+    cap.position.copy(vm.worldToLocal(p));
+    cap.scale.setScalar(2.2);
+    const p2 = _cw.clone().addScaledVector(_cd, 3.2);
+    cap2.position.copy(vm.worldToLocal(p2));
+    cap2.scale.setScalar(2.6);
+    cap.visible = true; cap2.visible = true;
+  };
+  placeCap();
 
   if (false) {  // tune hooks disabled for shipping
     window.__vm = vm; window.__BB = THREE.Box3; window.__T = THREE;
@@ -269,7 +301,7 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
   }
 
   return {
-    tick: dt => { mixer.update(dt); stepRain(dt); stepDrops(dt); },
+    tick: dt => { mixer.update(dt); stepRain(dt); stepDrops(dt); placeCap(); },
     shoot: () => { shootAct = oneShot(clips.shoot); },
     // The reload clip is 5.625 s and the game's reload window is shorter, so the clip is
     // time-scaled to finish exactly inside it instead of being cut off halfway.
