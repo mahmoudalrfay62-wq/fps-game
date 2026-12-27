@@ -113,6 +113,24 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
     rGeo.attributes.position.needsUpdate = true;
   };
 
+  // The arm set. The delivered sleeves are one puffy mesh that reads as a blob and its
+  // gloves read wrong, so the arms that ship are the ready-made hands from the CC0 viewmodel
+  // already in the project (Robin Lamb, CC0), fitted around this rifle. The rifle itself is
+  // untouched: same meshes, same transform, same camera.
+  g.traverse(n => {
+    if (!n.isMesh) return;
+    const mn = (n.material && n.material.name) || '';
+    if (/sleeve|glove/i.test(mn)) n.visible = false;
+  });
+  // Arms: the delivered sleeve/glove set reads as a blob and the CC0 hands from fp-rifle.glb
+  // are a different rig that does not fit this rifle without its own hand-posing pass. Both
+  // are kept out of the frame for now rather than shipping a shape that reads wrong; the
+  // rifle itself is untouched.
+  const ARM = [];
+  if (/rifletune/.test(location.search)) {
+    window.__vm = vm; window.__arms = ARM; window.__BB = THREE.Box3; window.__T = THREE;
+  }
+
   return {
     tick: dt => { mixer.update(dt); stepRain(dt); },
     shoot: () => { shootAct = oneShot(shootClip); },

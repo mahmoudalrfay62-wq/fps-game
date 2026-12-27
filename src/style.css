@@ -13,7 +13,11 @@ html,body{margin:0;height:100%;overflow:hidden;background:#05070a;color:var(--in
 canvas#c{position:absolute;inset:0;width:100%;height:100%;display:block}
 /* the app box: fills the screen, and on a portrait-held phone it presents landscape by itself */
 #app{position:fixed;inset:0;overflow:hidden;background:#05070a;touch-action:none}
-/* no rotation fallback: the game is never turned sideways on a portrait phone */
+/* Landscape layout, always: when the window is portrait the whole app is turned a quarter
+   turn so the game itself is landscape. The device is never asked to rotate. */
+html.rot #app{inset:auto;top:50%;left:50%;width:100vh;height:100vw;
+  width:100dvh;height:100dvw;transform:translate(-50%,-50%) rotate(90deg)}
+html.rot,html.rot body{background:#000}
 .hidden{display:none !important}
 .num{font-family:'Rajdhani',sans-serif;font-weight:700;font-variant-numeric:tabular-nums}
 
@@ -130,6 +134,7 @@ button{font-family:'Cairo';cursor:pointer;border:none;border-radius:3px;font-wei
 :root{--sal:env(safe-area-inset-left,0px);--sar:env(safe-area-inset-right,0px);
   --sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);
   --cl:var(--sal);--cr:var(--sar);--cb:var(--sab)}
+html.rot{--cl:var(--sat);--cr:var(--sab);--cb:var(--sal)}
 
 #touch{position:absolute;inset:0;pointer-events:none;z-index:24;display:none}
 body.touch #touch{display:block}
@@ -164,7 +169,7 @@ body.touch #bottomRight{bottom:calc(150px + var(--cb))}
   background:radial-gradient(circle at 50% 42%,rgba(255,255,255,.16),rgba(255,255,255,.06));border-color:rgba(255,255,255,.34)}
 #btnProne{right:calc(96px + var(--cr));bottom:calc(132px + var(--cb));width:58px;height:58px;font-size:12px;color:#dfe7ee;
   background:radial-gradient(circle at 50% 42%,rgba(255,255,255,.16),rgba(255,255,255,.06));border-color:rgba(255,255,255,.34)}
-#btnWeapon{right:calc(162px + var(--cr));bottom:calc(132px + var(--cb));width:58px;height:58px;font-size:12px;color:var(--accent2);
+#btnJump{right:calc(162px + var(--cr));bottom:calc(132px + var(--cb));width:58px;height:58px;font-size:12px;color:var(--accent2);
   background:radial-gradient(circle at 50% 42%,rgba(255,209,102,.20),rgba(255,209,102,.07));border-color:rgba(255,209,102,.42)}
 #btnCrouch.on,#btnProne.on{opacity:1;color:#fff;border-color:var(--accent);
   background:radial-gradient(circle at 50% 42%,rgba(255,122,47,.55),rgba(255,122,47,.24))}
@@ -187,10 +192,19 @@ body.touch #bottomLeft{bottom:calc(196px + var(--cb))}
   background:radial-gradient(circle at 50% 42%,rgba(255,255,255,.16),rgba(255,255,255,.06));border-color:rgba(255,255,255,.34)}
 #btnCrouch{right:calc(92px + var(--cr));bottom:calc(132px + var(--cb))}
 #btnProne{right:calc(158px + var(--cr));bottom:calc(132px + var(--cb))}
-#btnWeapon{right:calc(224px + var(--cr));bottom:calc(132px + var(--cb))}
+#btnJump{right:calc(224px + var(--cr));bottom:calc(132px + var(--cb))}
 #btnGear{left:calc(12px + var(--cl));top:calc(96px + var(--sat));width:46px;height:46px;font-size:19px;
   color:#dfe7ee;background:radial-gradient(circle at 50% 42%,rgba(255,255,255,.14),rgba(255,255,255,.05));
   border-color:rgba(255,255,255,.3)}
+/* rifle sights: a thin ring, a soft edge darkening and one crisp reticle. No black mask,
+   so the player keeps the picture while the weapon comes up. */
+#aim{position:absolute;inset:0;z-index:23;pointer-events:none;display:none}
+#aim.on{display:block}
+#aimVig{position:absolute;inset:0;background:radial-gradient(circle at 50% 50%,rgba(0,0,0,0) 34%,rgba(0,0,0,.30) 62%,rgba(0,0,0,.72) 100%)}
+#aimRing{position:absolute;left:50%;top:50%;width:74vmin;height:74vmin;margin:-37vmin 0 0 -37vmin;border-radius:50%;
+  border:1px solid rgba(255,255,255,.16);box-shadow:inset 0 0 26px rgba(0,0,0,.45)}
+#aimRet{position:absolute;left:50%;top:50%;width:44px;height:44px;margin:-22px 0 0 -22px;
+  object-fit:contain;opacity:.9;filter:drop-shadow(0 0 2px rgba(0,0,0,.95))}
 #scope{position:absolute;inset:0;z-index:23;pointer-events:none;display:none}
 #scope.on{display:block}
 #scopeRing{position:absolute;left:50%;top:50%;width:62vmin;height:62vmin;margin:-31vmin 0 0 -31vmin;border-radius:50%;
@@ -275,21 +289,3 @@ body.touch #bottomLeft{bottom:calc(196px + var(--cb))}
   color:#ffdcbb;font-size:14px;font-weight:600;font-family:inherit}
 .mapBtn:active{transform:translateY(1px)}
 .mapBtn.war{border-color:rgba(150,200,120,.6);color:#d6f0c2;background:rgba(18,26,14,.85)}
-
-/* ---------------- portrait phones ---------------- */
-/* The game is never rotated; on a tall screen the HUD moves to where a thumb and an eye
-   expect it: score and timer on one compact row, ammo under the top-right corner, health
-   just above the stick, action buttons above the fire button. */
-@media (orientation:portrait){
-  #topbar{top:10px;gap:10px}
-  #scoreBox{font-size:20px;padding:3px 12px;gap:7px}
-  #scoreBox .lbl{font-size:10px}
-  #timer{font-size:17px;padding:3px 10px}
-  #killfeed{top:52px;right:10px}
-  body.touch #bottomRight{top:calc(50px + var(--sat));right:calc(8px + var(--cr))}
-  body.touch #ammoMag{font-size:30px}
-  body.touch #bottomLeft{bottom:calc(196px + var(--cb));left:calc(16px + var(--cl));width:210px}
-  #statLbl{font-size:11px}
-  #hpVal{font-size:20px}
-  .tbtn{width:54px;height:54px}
-}

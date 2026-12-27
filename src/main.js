@@ -76,26 +76,12 @@ const isTouch = matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|
 // landscape ourselves: the OS orientation lock is tried first, and when the browser refuses,
 // #app is rotated so the player never sees an upright, half-drawn scene and is never told
 // to rotate the device.
-let BASE_PR = 1, renderScale = 1;
-
-// Landscape keeps its 74 deg vertical FOV. A tall portrait window would squeeze the
-// horizontal FOV to under 40 deg at that setting, so the vertical FOV opens up until the
-// horizontal one is at least 55 deg, capped so the view does not turn into a fisheye.
-function fovFor(aspect) {
-  const base = 74;
-  if (!(aspect > 0) || aspect >= 1) return base;
-  const hHalf = Math.atan(Math.tan(base * Math.PI / 360) * aspect);
-  const wantH = 55 * Math.PI / 360;
-  if (hHalf >= wantH) return base;
-  return Math.min(95, 2 * Math.atan(Math.tan(wantH) / aspect) * 180 / Math.PI);
-}
-
 function viewport() {
-  // Never rotate the game to fake landscape. A rotated #app drew the HUD, the world and the
-  // weapon a quarter turn sideways on a phone held upright, which is unplayable. The OS
-  // landscape lock is still asked for on the first touch (enterImmersive); when it is
-  // refused the game simply fills the viewport upright and lets the camera aspect follow.
-  return { rot: false, w: innerWidth, h: innerHeight };
+  // The game is landscape, full stop. In a portrait window #app is turned a quarter turn
+  // (html.rot) and the renderer is sized to the landscape box, so the layout, the HUD and
+  // the camera aspect are the landscape ones the game was built for.
+  const rot = innerHeight > innerWidth * 1.02;
+  return { rot, w: rot ? innerHeight : innerWidth, h: rot ? innerWidth : innerHeight };
 }   // peerId -> {group, mixer, pos, ry, hp, name}
 
 // ------------------------------------------------------------------ boot
@@ -179,10 +165,7 @@ async function boot() {
     };
   }
   // 0.7 render scale on a phone: ~half the pixels of 1.0, upscaled by the browser
-  // the backing store follows the real device pixel ratio (capped), not a fixed fraction of
-  // CSS pixels: on a dpr-3 phone the old ratio drew at a third of the screen's resolution.
-  BASE_PR = Q.has('capture') ? 1 : Math.min(devicePixelRatio || 1, LOW ? 1.5 : 2);
-  renderer.setPixelRatio(BASE_PR * renderScale);
+  renderer.setPixelRatio(Q.has('capture') ? 1 : (LOW ? 0.8 : Math.min(devicePixelRatio || 1, 1.5)));
   const vp0 = viewport();
   document.documentElement.classList.toggle('rot', vp0.rot);
   renderer.setSize(vp0.w, vp0.h);
@@ -269,8 +252,8 @@ async function boot() {
 }
 
 // ---------------------------------------------------------------- on-screen button layout
-const BTN_IDS = ['btnFire', 'btnAim', 'btnReload', 'btnCrouch', 'btnProne', 'btnWeapon'];
-const BTN_LABEL = { btnFire: 'ضرب', btnAim: 'سكوب', btnReload: 'تعبئة', btnCrouch: 'توطي', btnProne: 'نوم', btnWeapon: 'سلاح' };
+const BTN_IDS = ['btnFire', 'btnAim', 'btnReload', 'btnCrouch', 'btnProne', 'btnJump'];
+const BTN_LABEL = { btnFire: 'ضرب', btnAim: 'سكوب', btnReload: 'تعبئة', btnCrouch: 'توطي', btnProne: 'نوم', btnJump: 'نطة' };
 let btnCfg = null, btnDefaults = null, selBtn = 'btnFire';
 
 const appBox = () => ({ w: $('app').clientWidth || innerWidth, h: $('app').clientHeight || innerHeight });
@@ -691,8 +674,8 @@ function wireLan() {
 function layout() {
   const vp = viewport();
   document.documentElement.classList.toggle('rot', vp.rot);
-  if (renderer) { renderer.setPixelRatio(BASE_PR * renderScale); renderer.setSize(vp.w, vp.h); }
-  if (camera) { camera.aspect = vp.w / vp.h; camera.fov = fovFor(camera.aspect); camera.updateProjectionMatrix(); }
+  if (renderer) renderer.setSize(vp.w, vp.h);
+  if (camera) { camera.aspect = vp.w / vp.h; camera.fov = 74; camera.updateProjectionMatrix(); }
   if (weaponCam) { weaponCam.aspect = vp.w / vp.h; weaponCam.updateProjectionMatrix(); }
   try { if (btnDefaults) applyBtnCfg(); } catch (e) {}
 }
@@ -1283,6 +1266,8 @@ function resetPlayer() {
     eye: CFG.eye, step: 0, moveAmt: 0, dip: 0, dipV: 0, lean: 0, tilt: 0,
   };
   camera.position.copy(player.pos).setY(CFG.eye);
+  // ?rifletune=1 exposes the player so the movement harness can watch a jump
+  if (/rifletune/.test(location.search)) window.__pl = () => ({ y: +player.pos.y.toFixed(2), vy: +player.vel.y.toFixed(2), ground: player.onGround });
 }
 
 function resetMatch() {
@@ -1489,8 +1474,18 @@ function wireTouch() {
   hold($('btnReload'), () => reload(), () => {});
   tap($('btnCrouch'), () => setStance('crouch'));
   tap($('btnProne'), () => setStance('prone'));
-  tap($('btnWeapon'), () => switchWeapon((state.weapon + 1) % WEAPONS.length));
+  tap($('btnJump'), () => doJump());
   tap($('btnGear'), () => openSettings());
+}
+
+// One jump per press, and only from standing on the ground. The touch button and the
+// space bar share this so both feel the same.
+function doJump() {
+  if (state.phase !== 'play' || !state.alive || !player) return;
+  if (!player.onGround || state.stance !== 'stand') return;
+  player.vel.y = CFG.jump;
+  player.onGround = false;
+  if (sfx && sfx.play) sfx.play('step', { gain: 0.25, rate: 1.5 });
 }
 
 // ------------------------------------------------------------------ input
@@ -1528,8 +1523,6 @@ function wireUI() {
     if (e.code === 'KeyR') reload();
     if (e.code === 'KeyC') setStance('crouch');
     if (e.code === 'KeyZ') setStance('prone');
-    if (e.code === 'KeyQ') switchWeapon((state.weapon + 1) % WEAPONS.length);
-    if (/^Digit[1-4]$/.test(e.code)) switchWeapon(Number(e.code.slice(5)) - 1);
     if (e.code === 'Escape' && state.phase === 'play') pause();
   });
   addEventListener('keyup', e => { keys[e.code] = false; });
@@ -2039,8 +2032,16 @@ function updateWeapon(dt) {
     h.rotation.y *= 1 - aa * 0.88;
     h.rotation.z *= 1 - aa * 0.88;
   }
+  // The scope mask belongs to the sniper only. Every other weapon gets the sight picture:
+  // a thin ring, a soft edge darkening and one crisp reticle at the centre.
+  const aiming = aimHeld && aa > 0.55 && state.phase === 'play';
+  const scoped = (W().zoom || 30) <= 16;
   const sc = $('scope');
-  if (sc) sc.classList.toggle('on', aimHeld && aa > 0.55 && state.phase === 'play');
+  if (sc) sc.classList.toggle('on', aiming && scoped);
+  const am = $('aim');
+  if (am) am.classList.toggle('on', aiming && !scoped);
+  const chA = $('crosshair');            // one reticle at a time, never two on top of each other
+  if (chA) chA.style.opacity = (aiming && !scoped) ? '0' : '';
   weaponRig.userData.flashLight.intensity *= 0.72;
   muzzle.material.opacity *= 0.55;
   const f2 = ud.flash2;
@@ -2162,9 +2163,9 @@ let qStep = 0, qFrames = 0, qTime = 0;
 const Q_STEPS = ['full', 'render 0.7', 'simple materials', 'render 0.5'];
 function applyQualityStep(step) {
   const vp = viewport();
-  if (step === 1) { renderScale = 0.7; layout(); }
+  if (step === 1) { renderer.setPixelRatio(0.7); renderer.setSize(vp.w, vp.h); }
   if (step === 2) simplifyWorldMaterials();
-  if (step === 3) { renderScale = 0.6; layout(); }
+  if (step === 3) { renderer.setPixelRatio(0.6); renderer.setSize(vp.w, vp.h); }
   console.log('[q] step', step, Q_STEPS[step] || '');
 }
 function simplifyWorldMaterials() {
