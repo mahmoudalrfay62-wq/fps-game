@@ -742,7 +742,7 @@ const FP_HANDS = false;
 function placeRifleForward(vm) {
   if (vm.parent) vm.parent.rotation.z = 0;
   vm.rotation.set(0, Math.PI + 0.20, 0);   // barrel away from the eye, angled a little to the left
-  vm.position.set(0.30, -0.23, -0.95);     // lower right, back from the lens
+  vm.position.set(0.34, -0.34, -1.02);     // lower right, well back from the lens, sunk below the bottom edge
 }
 
 function buildWeapon() {
