@@ -736,24 +736,13 @@ function gunModelForBot(id) {
 // viewmodel hands (Robin Lamb CC0 rifle+hands): parked OFF until it passes the look test
 const FP_HANDS = false;
 
-// Frame the held weapon the way the Sketchfab preview frames it: three-quarter view from slightly
-// above, the whole weapon and the hand inside the frame, muzzle to the left. Measured, not guessed:
-// the model's own box is fitted to the camera frustum at the depth it sits.
-function frameRifleToPreview(vm, cam) {
-  // the preview's angle: level, muzzle to the left, receiver to the right, seen a touch from above.
-  // the -0.55 roll is applied to the rig because the model's own roll axis runs down its barrel.
-  if (vm.parent) vm.parent.rotation.z = -0.55;
-  vm.rotation.set(0.15, -Math.PI / 2, 0);
-  vm.updateMatrixWorld(true);
-  const bb = new THREE.Box3().setFromObject(vm);
-  const sz = bb.getSize(new THREE.Vector3());
-  const c = bb.getCenter(new THREE.Vector3());
-  const tan = Math.tan((cam.fov * Math.PI) / 360);
-  const wWorld = 2 * tan * cam.aspect, hWorld = 2 * tan;   // frustum size at depth 1
-  const D = Math.max(sz.x / (0.80 * wWorld), sz.y / (0.74 * hWorld));
-  vm.position.x += -c.x;
-  vm.position.y += -c.y + 0.06 * hWorld * D;   // sit the weapon a little above centre, hands below
-  vm.position.z += -D - c.z;
+// The held weapon sits in the lower right of the frame, in the right hand, with the muzzle
+// pointing away into the screen so the barrel recedes toward the centre of the view. Pulled
+// back and down so the forearm does not eat half the screen. No roll on the rig.
+function placeRifleForward(vm) {
+  if (vm.parent) vm.parent.rotation.z = 0;
+  vm.rotation.set(0, Math.PI + 0.20, 0);   // barrel away from the eye, angled a little to the left
+  vm.position.set(0.30, -0.23, -0.95);     // lower right, back from the lens
 }
 
 function buildWeapon() {
@@ -834,7 +823,7 @@ function buildWeapon() {
   });
   if (rifleVm) {
     weaponRig.userData.rifle = rifleVm;
-    frameRifleToPreview(rifleVm.group, weaponCam);
+    placeRifleForward(rifleVm.group);
     if (new URLSearchParams(location.search).has('rifletune')) {
       window.__wexp = v => { weaponExposure = v; };
       window.__envI = v => { if ('environmentIntensity' in weaponScene) weaponScene.environmentIntensity = v; };
