@@ -43,11 +43,17 @@ const MODELS = {
   tankB: 'models/tank-b.glb',
 };
 
-export const SPAWNS = [
+// bot spawn ring, in the units of the map that is loaded: a city map scaled to real size
+// needs its bots spread over the whole block, not stacked around the middle
+const BASE_SPAWNS = [
   new THREE.Vector3(0, 0, 26), new THREE.Vector3(-9, 0, 22), new THREE.Vector3(9, 0, 22),
   new THREE.Vector3(-21, 0, -22), new THREE.Vector3(21, 0, -22), new THREE.Vector3(0, 0, -24),
   new THREE.Vector3(-26, 0, 0), new THREE.Vector3(26, 0, 0),
 ];
+export const SPAWNS = BASE_SPAWNS.map(v => v.clone());
+export function setSpawnRing(k) {
+  for (let i = 0; i < BASE_SPAWNS.length; i++) SPAWNS[i].copy(BASE_SPAWNS[i]).multiplyScalar(k);
+}
 
 // The two city maps are 9 MB between them, and a phone on mobile data should not have to
 // download a map it never picks. They load the first time that map is chosen, not at boot.
@@ -183,6 +189,7 @@ function ground(size, tex, quality, tint = 0xa8a49e) {
 }
 
 export function buildWorld(scene, assets, renderer, quality) {
+  setSpawnRing(1);   // the hand-built maps are already at human scale
   const low = !!(quality && quality.low);   // weak-phone profile: fewer lights, props, effects
   const S = scene.isScene ? scene : null;   // a plain Group means the caller owns background/fog
   const { gltf, tex, hdri } = assets;
@@ -375,6 +382,7 @@ function flagPole(tex, x, z, h = 9) {
 
 /** WAR MAP — an open desert field, a base at each end, cover in the middle. */
 export function buildWarWorld(root, assets, renderer, quality) {
+  setSpawnRing(1);
   const low = !!(quality && quality.low);
   const S = root.isScene ? root : null;
   const { gltf, tex, hdri } = assets;
@@ -507,6 +515,8 @@ const PALETTE = {
 /** maps 3..6: same yard footprint, four different places */
 export function buildMapWorld(root, assets, renderer, quality, id) {
   const low = !!(quality && quality.low);
+  // the two downloaded cities are built at real-world size, so the bot ring has to follow
+  setSpawnRing(id === 'desert' ? 131 / 80 : id === 'tokyo' ? 228 / 80 : 1);
   const S = root.isScene ? root : null;
   const P = PALETTE[id] || PALETTE.market;
   const { gltf, tex, hdri } = assets;
@@ -598,24 +608,28 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
       const dn = rc.intersectObjects(meshes, false);
       return dn.length > 0 && dn[0].point.y > -2.5 && dn[0].point.y < 2.5;
     };
-    let sp = null;
-    for (let r = 6; r <= 30 && !sp; r += 3) {
-      for (let a = 0; a < Math.PI * 2; a += Math.PI / 12) {
+    // stand in the street, not in an alley: collect every open point, then keep the one
+    // that sees furthest down a lane (that is what makes a city map read as a city)
+    const far = Math.max(40, footprint * 0.35);
+    const cand = [];
+    for (let r = 6; r <= Math.max(30, footprint * 0.34); r += 6) {
+      for (let a = 0; a < Math.PI * 2; a += Math.PI / 8) {
         const x = Math.sin(a) * r, z = Math.cos(a) * r;
-        if (openAt(x, z)) { sp = { x, z }; break; }
+        if (openAt(x, z)) cand.push({ x, z });
+        if (cand.length > 60) break;
       }
+      if (cand.length > 60) break;
     }
-    if (sp) {
-      let bs = -1, byaw = 0;
-      for (let y = 0; y < Math.PI * 2; y += Math.PI / 16) {
-        rc.set(dir(sp.x, 1.5, sp.z), dir(-Math.sin(y), 0, -Math.cos(y))); rc.far = 40;
+    let best = null;
+    for (const c2 of cand) {
+      for (let y = 0; y < Math.PI * 2; y += Math.PI / 8) {
+        rc.set(dir(c2.x, 1.5, c2.z), dir(-Math.sin(y), 0, -Math.cos(y))); rc.far = far;
         const h = rc.intersectObjects(meshes, false);
-        const sc = h.length ? h[0].distance : 40;
-        if (sc > bs) { bs = sc; byaw = y; }
+        const d2 = h.length ? h[0].distance : far;
+        if (!best || d2 > best.d) best = { x: c2.x, z: c2.z, yaw: y, d: d2 };
       }
-      forcedSpawn = [sp.x, 0, sp.z, byaw];
-      console.log('[spawn]', JSON.stringify(forcedSpawn), 'floorY', floorY);
     }
+    if (best) forcedSpawn = [best.x, 0, best.z, best.yaw];
     return c;
   };
 
@@ -731,13 +745,13 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
     for (const [x, z] of [[-15, 0], [15, 0], [0, -14], [0, 14]]) box(gltf.sandbag, x, z, 0, 1.8);
     scatter(20, [-30, 30], [-30, 30], [[0, 28, 9], [0, 0, 7]]);
   } else if (id === 'desert') {
-    fitModel(assets.gltf.desertCity, 80, [6.4, 0, 6.4, 5.3014]);
+    fitModel(assets.gltf.desertCity, 131, null);   // door 0.030u = 2 m, town 1.97u wide
     blockers.push([0, 0]);
-    scatter(12, [-34, 34], [-34, 34], [[0, 0, 34]]);
+    scatter(12, [-56, 56], [-56, 56], [[0, 0, 40]]);
   } else if (id === 'tokyo') {
-    fitModel(assets.gltf.tokyoCity, 80, [6, 0, 0, 1.5708]);
+    fitModel(assets.gltf.tokyoCity, 228, null);    // shopfront 2.4u = 3.1 m, block 175u wide
     blockers.push([0, 0]);
-    scatter(10, [-34, 34], [-34, 34], [[0, 0, 34]]);
+    scatter(14, [-100, 100], [-100, 100], [[0, 0, 60]]);
   }
 
   // Pick the spawn by looking through it: stand clear of every prop, then choose the
