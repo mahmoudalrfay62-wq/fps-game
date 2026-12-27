@@ -27,14 +27,17 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
   // solve (eye on the origin, 180 yaw, 0.03676), in this order:
   //   1. depth: the assembly is pulled 0.30 m toward the eye, which carries the open cut rims of
   //      the sleeves behind the near plane so only the wrists and gloves stay in frame;
-  //   2. pitch 20.3 deg about the rear-sight joint (camera_01's world position) and a 1.2x scale
+  //   2. pitch 23.8 deg about the rear-sight joint (camera_01's world position) and a 1.2x scale
   //      about the group origin, solved so the muzzle lands on the reference's muzzle point;
+  //      then a -45 deg cant about the bore (the line through the rear sight and the muzzle), which
+  //      swings the forearm down so it leaves the bottom edge just past the wrist instead of lying
+  //      across the frame, and leaves both reference points exactly where they are;
   //   3. translate in x/y so the rear-sight joint sits on the reference's rear-sight point.
   // The two reference points, measured off the Call of Duty Mobile stills in NDC: muzzle
   // (0.19, 0.40), rear sight (0.46, -0.22). Both land within 0.00 of that in the render.
-  const VM_SCALE = 0.03676;
-  const VM_POS = [0.3035, -1.2645, -0.817];
-  const VM_QUAT = [-0.0521, 0.9948, 0.087, -0.0046];
+  const VM_LAND = { s: 0.044112, p: [1.7199, -0.3872, -1.3533], q: [-0.5899, 0.7771, 0.2193, 0.0045] };
+  const VM_PORT = { s: 0.044112, p: [1.4670, -0.4433, -1.2635], q: [-0.5811, 0.7883, 0.1994, 0.0333] };
+  const VM_SCALE = VM_LAND.s, VM_POS = VM_LAND.p, VM_QUAT = VM_LAND.q;
   const vm = new THREE.Group();
   vm.scale.setScalar(VM_SCALE);
   vm.position.set(VM_POS[0], VM_POS[1], VM_POS[2]);
@@ -53,6 +56,20 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
   let live = null;
   const api = {
     ready: false,
+    // the pose is derived in the landscape frame (844x390). A portrait viewport has a narrower
+    // horizontal frustum, so the same sideways offset would throw the weapon off the right edge:
+    // scale x by the aspect, which keeps the rear sight and muzzle on the same NDC points.
+    // Two solved placements, same derivation, one per frame shape: the reference points are NDC
+    // points, so the world offsets differ between the wide landscape frustum and the narrow
+    // portrait one. Landscape is the pose that was signed off; portrait is the same chain solved
+    // with the portrait aspect, which keeps the weapon in frame instead of off the right edge.
+    setAspect: a => {
+      const t = (a >= 1) ? VM_LAND : VM_PORT;
+      vm.position.set(t.p[0], t.p[1], t.p[2]);
+      vm.quaternion.set(t.q[0], t.q[1], t.q[2], t.q[3]);
+      vm.scale.setScalar(t.s);
+      if (vm.userData.home) { vm.userData.home.p.copy(vm.position); vm.userData.home.r.copy(vm.rotation); }
+    },
     group: vm,
     clips: [],
     tick: dt => { if (live) live.tick(dt); },

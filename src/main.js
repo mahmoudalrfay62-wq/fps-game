@@ -746,7 +746,18 @@ function layout() {
   if (renderer) renderer.setSize(vp.w, vp.h);
   if (camera) { camera.aspect = vp.w / vp.h; camera.fov = 74; camera.updateProjectionMatrix(); }
   if (weaponCam) { weaponCam.aspect = vp.w / vp.h; weaponCam.updateProjectionMatrix(); }
-  try { if (btnDefaults) applyBtnCfg(); } catch (e) {}
+  if (weaponRig && weaponRig.userData.rifle && weaponRig.userData.rifle.setAspect && camera)
+    weaponRig.userData.rifle.setAspect(camera.aspect);
+  // the on-screen controls are clamped into the app box, so they have to be re-clamped on every
+  // relayout, not only when a match starts: an orientation change mid-match used to leave the aim
+  // button at its portrait position, off the landscape screen. Re-run now, next frame, and again
+  // after the browser has settled, because the app box is not always final on the first pass.
+  const clampButtons = () => {
+    try { applyBtnCfg(); } catch (e) {}
+    requestAnimationFrame(() => { try { applyBtnCfg(); } catch (e) {} });
+    setTimeout(() => { try { applyBtnCfg(); } catch (e) {} }, 180);
+  };
+  clampButtons();
 }
 
 // Take the orientation over on a phone: fullscreen, then lock landscape. Every step is
@@ -855,7 +866,10 @@ function buildWeapon() {
   weaponRig = new THREE.Group();
   weaponScene = new THREE.Scene();
   const vpw = viewport();
-  weaponCam = new THREE.PerspectiveCamera(44, vpw.w / vpw.h, 0.01, 8);
+  // the viewmodel pass has its own near plane, well in front of the main camera's: everything
+  // nearer than this is clipped, which is what removes the open cut rim of the sleeves instead of
+  // pushing the whole assembly forward to hide it. The wrist and the glove sit past it.
+  weaponCam = new THREE.PerspectiveCamera(44, vpw.w / vpw.h, 0.55, 8);
   weaponScene.add(weaponCam);
   // Viewmodel lighting: the studio recipe the user specified, and nothing else. Physical
   // intensities (r155+ units), no shadow maps, exposure 1.25 on the weapon pass only.
@@ -930,6 +944,7 @@ function buildWeapon() {
   if (rifleVm) {
     weaponRig.userData.rifle = rifleVm;
     placeRifleForward(rifleVm.group);
+    if (rifleVm.setAspect && camera) rifleVm.setAspect(camera.aspect);
     const mz = measureMuzzle(rifleVm.group, weaponRig);
     if (mz) weaponRig.userData.muzzle = mz;
     // the viewmodel is parsed in its own loader, so it is not in the scene yet when the muzzle is
@@ -938,6 +953,7 @@ function buildWeapon() {
       if (!rifleVm.ready) return;
       clearInterval(waitVm);
       placeRifleForward(rifleVm.group);
+      if (rifleVm.setAspect && camera) rifleVm.setAspect(camera.aspect);
       const m2 = measureMuzzle(rifleVm.group, weaponRig);
       if (m2) weaponRig.userData.muzzle = m2;
     }, 100);
@@ -1944,6 +1960,19 @@ function pause() {
   $('btnSolo').textContent = 'كمّل اللعب';
   $('btnSolo').onclick = () => { $('menu').classList.add('hidden'); $('hud').classList.remove('hidden'); state.phase = 'play'; state.paused = false; enterImmersive(); if (!isTouch) $('c').requestPointerLock && $('c').requestPointerLock(); };
 }
+
+  window.__vm = () => {
+    const num = a => Array.isArray(a) ? a.map(v => +(+v).toFixed(4)) : null;
+    const out = [];
+    weaponRig.traverse(o => {
+      const h = o.userData && o.userData.home; if (!h) return;
+      const hr = h.r, hq = h.q;
+      out.push({ name: o.name, p: num(o.position.toArray()), q: num(o.quaternion.toArray()), s: +o.scale.x.toFixed(6),
+        hp: num(h.p.toArray()), hr: hr && hr.isEuler ? num([hr.x, hr.y, hr.z]) : null, hq: hq && hq.isQuaternion ? num(hq.toArray()) : null });
+    });
+    return { wc: { fov: weaponCam.fov, aspect: +weaponCam.aspect.toFixed(4), near: weaponCam.near },
+      mainAspect: +camera.aspect.toFixed(4), rigPos: num(weaponRig.position.toArray()), rigRot: num([weaponRig.rotation.x, weaponRig.rotation.y, weaponRig.rotation.z]), nodes: out };
+  };
 
 /** verification hooks only: find a wall and stand in front of it (never shipped) */
 
