@@ -87,6 +87,41 @@ async function boot() {
   // weak-phone profile (Galaxy S8 class): the hard constraint on this build. ?hq=1 / ?low=1 override it.
   const LOW = Q.has('hq') ? false : (Q.has('low') ? true : mobile);
   renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: !LOW, powerPreference: 'high-performance' });
+  // ?perf=1 exposes a read-only snapshot of what the frame actually costs. Used by the
+  // measurement harness; it changes nothing about how the game draws.
+  if (new URLSearchParams(location.search).has('perf')) {
+    window.__perf = () => {
+      const tex = new Set(); let texBytes = 0;
+      scene.traverse(o => {
+        const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+        for (const m of mats) for (const k in m) {
+          const v = m[k];
+          if (v && v.isTexture && !tex.has(v)) {
+            tex.add(v);
+            const im = v.image;
+            if (im && im.width && im.height) texBytes += im.width * im.height * 4;
+          }
+        }
+      });
+      // the last render of the frame is the viewmodel pass, so take a fresh main-scene
+      // sample: render once with autoReset off, read it, then hand the renderer back
+      const auto = renderer.info.autoReset;
+      renderer.info.autoReset = false;
+      renderer.info.reset();
+      renderer.render(scene, camera);
+      const snap = { calls: renderer.info.render.calls, tris: renderer.info.render.triangles };
+      renderer.info.autoReset = auto;
+      return {
+        calls: snap.calls,
+        tris: snap.tris,
+        geometries: renderer.info.memory.geometries,
+        textures: renderer.info.memory.textures,
+        texMB: +(texBytes / 1048576).toFixed(1),
+        colliders: (typeof colliders !== 'undefined' && colliders.length) || 0,
+        map: state.map,
+      };
+    };
+  }
   // 0.7 render scale on a phone: ~half the pixels of 1.0, upscaled by the browser
   renderer.setPixelRatio(Q.has('capture') ? 1 : (LOW ? 0.8 : Math.min(devicePixelRatio || 1, 1.5)));
   const vp0 = viewport();
@@ -983,6 +1018,8 @@ function explosion(at, size = 1) {
 // ------------------------------------------------------------------ player
 // ------------------------------------------------------------------ maps
 async function loadWorld(kind) {
+  const TL0 = performance.now();
+  console.log('[t] loadWorld start', kind);
   // a city map is downloaded on first pick: never build the world before its model is here,
   // otherwise the match starts on an empty plate with the HUD up
   if (!mapAssetLoaded(assets, kind)) {
@@ -1019,6 +1056,7 @@ async function loadWorld(kind) {
   // avatars belong to the old map: a soldier on the war map has to come back as a tank
   for (const r of remotes.values()) { if (r.group) scene.remove(r.group); }
   remotes.clear();
+  console.log('[t] world group', Math.round(performance.now()-TL0));
   worldGroup = new THREE.Group();
   scene.add(worldGroup);
   colliders.length = 0;
@@ -1026,11 +1064,18 @@ async function loadWorld(kind) {
     ? buildWarWorld(worldGroup, assets, renderer, { low: LOWP })
     : (kind === 'yard' ? buildWorld(worldGroup, assets, renderer, { low: LOWP })
       : buildMapWorld(worldGroup, assets, renderer, { low: LOWP }, kind));
+  console.log('[t] build done', Math.round(performance.now()-TL0));
   scene.background = world.sky || assets.hdri || new THREE.Color(0x2a2b33);
   scene.environment = assets.hdri || null;
   if ('backgroundIntensity' in scene) scene.backgroundIntensity = 1;
   if ('environmentIntensity' in scene) scene.environmentIntensity = world.envI != null ? world.envI : (kind === 'war' ? 0.50 : 0.55);
   scene.fog = world.fog || new THREE.Fog(0x4a3d33, 34, 120);
+  // draw no further than the fog: on a software renderer every extra triangle past the
+  // fog wall costs a frame it never earns back
+  if (camera && scene.fog && scene.fog.isFog) {
+    camera.far = Math.max(80, scene.fog.far + 15);
+    camera.updateProjectionMatrix();
+  }
   colliders.push(...world.statics);
   // the player collides with the map through the BVH collider list, so rebuild it after a swap
   if (bots) { bots.colliders = colliders; }
@@ -1433,6 +1478,7 @@ function setPos(x, y, z, yaw, pitch) {
 }
 
 async function startMatch(mode, noLock, kind) {
+  console.log('[t] startMatch', kind);
   // a city map that has not been picked before downloads now, behind the loading screen
   const wantFirst = kind || state.map || 'yard';
   if (wantFirst !== state.map && !mapAssetLoaded(assets, wantFirst)) {

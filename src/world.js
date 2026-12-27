@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
@@ -82,9 +83,9 @@ export async function ensureMapAssets(assets, id) {
   if (assets.gltf[key]) return;
   if (!lazyLoader) { lazyLoader = new GLTFLoader(); lazyLoader.setMeshoptDecoder(MeshoptDecoder); }
   await new Promise(res => lazyLoader.load(A + path,
-    g => { assets.gltf[key] = g; res(); },
+    g => { assets.gltf[key] = g; console.log('[t] map parsed', id); res(); },
     undefined,
-    err => { console.warn('map asset failed', path, err); res(); }));
+    err => { console.warn('map asset failed', path, (err && (err.message || err.type || err)) + ' ' + (err && err.target && err.target.status)); res(); }));
 }
 
 export async function loadAssets(onProgress) {
@@ -507,7 +508,7 @@ const PALETTE = {
   market:    { sky: 0x7a4222, fog: [0x6b3a1e, 22, 96], sun: [0xff9a4a, 2.4],  hemi: [0xd8a878, 0x3a2a1c, 0.8],  ground: 0xb08a5c, night: false, bg: 0.20, envI: 0.35, spawn: [0, 0, 30, 0] },
   port:      { sky: 0x9fb6cc, fog: [0x9db2c6, 40, 155], sun: [0xffe0bc, 3.0], hemi: [0xc4d6ea, 0x4a4030, 0.95], ground: 0x8f8f88, night: false, bg: 0.26, envI: 0.45, spawn: [0, 0, 34, 0] },
   desert:    { sky: 0xd8b98c, fog: [0xdcc39a, 40, 190], sun: [0xfff0d0, 4.4], hemi: [0xf0dcb8, 0x8a6a3c, 0.9], ground: 0xc8a878, night: false, bg: 0.28, envI: 0.5, spawn: [0, 0, 30, 0] },
-  tokyo:     { sky: 0x121a2e, fog: [0x1a2440, 30, 165], sun: [0xffd9c0, 2.0], hemi: [0x8a7ec8, 0x241a2a, 1.5], ground: 0x5a5f68, night: true,  bg: 0.16, envI: 0.42, spawn: [0, 0, 30, 0] },
+  tokyo:     { sky: 0x121a2e, fog: [0x1a2440, 22, 72], sun: [0xffd9c0, 2.0], hemi: [0x8a7ec8, 0x241a2a, 1.5], ground: 0x5a5f68, night: true,  bg: 0.16, envI: 0.42, spawn: [0, 0, 30, 0] },
   garage:    { sky: 0x0c1512, fog: [0x0e1a16, 12, 80], sun: [0xb9e6cc, 2.7], hemi: [0x3a6a56, 0x17110b, 2.4], ground: 0x787b74, night: true, bg: 0.13, envI: 0.34, spawn: [0, 0, 28, 0] },
   fort:      { sky: 0xc4d6e8, fog: [0xd6c6a4, 55, 190], sun: [0xfff4dc, 4.2], hemi: [0xd6e4f5, 0x8a6a3c, 0.85], ground: 0xd2ab7c, night: false, bg: 0.30, envI: 0.50, spawn: [0, 0, 26, 0] },
 };
@@ -568,9 +569,9 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
   // A map that is one downloaded model (Desert City, Tokyo): scale it to a fixed footprint,
   // set it down on the surface the player actually walks on rather than its lowest vertex
   // (both dioramas carry rock or terrain under the streets), and measure a street spawn.
-  const fitModel = (g, footprint, spawnConst) => {
-    if (!g) return null;
-    const c = g.scene.clone(true);
+  const fitModel = (src, footprint, spawnConst) => {
+    if (!src) return null;
+    const c = src.scene.clone(true);
     const b0 = new THREE.Box3().setFromObject(c);
     const s0 = b0.getSize(new THREE.Vector3());
     c.scale.setScalar(footprint / Math.max(s0.x, s0.z, 0.001));
@@ -583,7 +584,38 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
     for (const m of meshes) {
       if (m.geometry && !m.geometry.boundsTree) { try { m.geometry.computeBoundsTree(); } catch (e) { /* ignore */ } }
     }
+    // A city model is 200k-500k triangles. Building a BVH over that and raycasting it every
+    // frame is what killed weak devices. Collide off a coarse box proxy instead: sample the
+    // block on a grid, keep the cells that are solid above street level, merge them into one
+    // small mesh. The city itself is then render-only.
+    const proxyOf = (bb, cell) => {
+      const rc2 = new THREE.Raycaster();
+      const geos = [];
+      const top = bb.max.y + 4;
+      for (let x = bb.min.x + cell * 0.5; x <= bb.max.x; x += cell) {
+        for (let z = bb.min.z + cell * 0.5; z <= bb.max.z; z += cell) {
+          rc2.set(new THREE.Vector3(x, top, z), new THREE.Vector3(0, -1, 0)); rc2.far = top - bb.min.y + 8;
+          rc2.firstHitOnly = true;
+          const h = rc2.intersectObjects(meshes, false);
+          if (!h.length) continue;
+          const y = h[0].point.y;
+          if (y < 1.2) continue;                       // street, walkable
+          const g2 = new THREE.BoxGeometry(cell, Math.max(1.4, y), cell);
+          g2.translate(x, Math.max(1.4, y) * 0.5, z);
+          geos.push(g2);
+        }
+      }
+      if (!geos.length) return null;
+      const merged = mergeGeometries(geos, false);
+      geos.forEach(g2 => g2.dispose());
+      if (!merged) return null;
+      const m = new THREE.Mesh(merged, new THREE.MeshBasicMaterial({ visible: false }));
+      m.name = 'city-proxy';
+      return m;
+    };
+
     const rc = new THREE.Raycaster();
+    let CLR = 3.2;                    // chest-height clearance the spawn scan demands
     const hits = [];
     for (let gx = -30; gx <= 30; gx += 3) {
       for (let gz = -26; gz <= 26; gz += 3) {
@@ -595,44 +627,128 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
     hits.sort((p, q) => p - q);
     const floorY = hits.length ? hits[Math.floor(hits.length * 0.18)] : b1.min.y;
     c.position.y = -floorY + 0.04;
-    c.traverse(n => { if (n.isMesh) { n.castShadow = false; n.receiveShadow = true; n.frustumCulled = false; } });
-    add(c);
+    // city meshes: no shadow work and normal frustum culling. Both were off before, which
+    // meant every triangle of the block was drawn and shadowed every frame on every device.
+    c.traverse(n => { if (n.isMesh) { n.castShadow = false; n.receiveShadow = false; n.frustumCulled = true; } });
+    // render the city, but collide against the coarse proxy and free the heavy BVH
+    root.add(c);
+    const bb = new THREE.Box3().setFromObject(c);
+    const cell = footprint > 160 ? 5 : 4;
+    const proxy = proxyOf(bb, cell);
+    if (proxy) { statics.push(proxy); try { proxy.geometry.computeBoundsTree(); } catch (e) {} }
+    const colMeshes = proxy ? [proxy, g] : meshes;   // the plate is the floor under him
     if (spawnConst) { forcedSpawn = spawnConst; return c; }
     // measure a street spawn: open space at chest height, floor underfoot, facing the
     // longest sight line down the street
     const dir = (x, y, z) => new THREE.Vector3(x, y, z);
     const openAt = (x, z) => {
       for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
-        rc.set(dir(x, 1.2, z), dir(Math.sin(a), 0, Math.cos(a))); rc.far = 3.2;
-        if (rc.intersectObjects(meshes, false).length) return false;
+        rc.set(dir(x, 1.2, z), dir(Math.sin(a), 0, Math.cos(a))); rc.far = CLR;
+        if (rc.intersectObjects(colMeshes, false).length) return false;
       }
       rc.set(dir(x, 9, z), dir(0, -1, 0)); rc.far = 14;
-      const dn = rc.intersectObjects(meshes, false);
+      const dn = rc.intersectObjects(colMeshes, false);
       return dn.length > 0 && dn[0].point.y > -2.5 && dn[0].point.y < 2.5;
     };
     // stand in the street, not in an alley: collect every open point, then keep the one
     // that sees furthest down a lane (that is what makes a city map read as a city)
     const far = Math.max(40, footprint * 0.35);
+    const spaceAt = (x, z) => {          // how much room around him, capped at 7 m
+      let m = 7;
+      for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
+        rc.set(dir(x, 1.5, z), dir(Math.sin(a), 0, Math.cos(a))); rc.far = 7;
+        const h = rc.intersectObjects(colMeshes, false);
+        const d2 = h.length ? h[0].distance : 7;
+        if (d2 < m) m = d2;
+      }
+      return m;
+    };
+    const walls = (x, z) => {
+      let n = 0;
+      for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
+        rc.set(dir(x, 1.5, z), dir(Math.sin(a), 0, Math.cos(a))); rc.far = 22;
+        if (rc.intersectObjects(colMeshes, false).length) n++;
+      }
+      return n;
+    };
+    // A real medina has 3-metre alleys, so a boolean "is there room" test puts him in a
+    // doorway. Measure the room instead: keep every open point inside the block, score it by
+    // the space around him and the sight line down the street, and stand him at the best one.
+    CLR = 0.9;
     const cand = [];
-    for (let r = 6; r <= Math.max(30, footprint * 0.34); r += 6) {
-      for (let a = 0; a < Math.PI * 2; a += Math.PI / 8) {
+    const rMax = Math.max(26, footprint * 0.30);
+    for (let r = 3; r <= rMax; r += 2) {
+      for (let a = 0; a < Math.PI * 2; a += Math.PI / 36) {
         const x = Math.sin(a) * r, z = Math.cos(a) * r;
-        if (openAt(x, z)) cand.push({ x, z });
-        if (cand.length > 60) break;
+        if (x < bb.min.x + 1.5 || x > bb.max.x - 1.5 || z < bb.min.z + 1.5 || z > bb.max.z - 1.5) continue;
+        if (!openAt(x, z)) continue;
+        if (walls(x, z) < 2) continue;
+        const sp = spaceAt(x, z);
+        if (sp < 1.6) continue;
+        cand.push({ x, z, sp });
       }
-      if (cand.length > 60) break;
     }
+    cand.sort((p, q) => q.sp - p.sp);
+    const top = cand.slice(0, 14);
+    // What makes a city read as a city is a street: walls close on both sides and a long
+    // view straight ahead. A point with a long sight line across an open plaza fails that.
+    const shot = (x, z, ang, cap) => {
+      rc.set(dir(x, 1.5, z), dir(-Math.sin(ang), 0, -Math.cos(ang))); rc.far = cap;
+      const h = rc.intersectObjects(colMeshes, false);
+      return h.length ? h[0].distance : cap;
+    };
+    // A street is bounded by buildings, which are vertical. Rock outcrops give sloped hits, so
+    // a hit whose normal tilts away from horizontal is scenery, not a facade.
+    const facade = (x, z, ang, cap) => {
+      rc.set(dir(x, 1.5, z), dir(-Math.sin(ang), 0, -Math.cos(ang))); rc.far = cap;
+      const h = rc.intersectObjects(meshes, false);
+      if (!h.length) return cap;
+      const n = h[0].face ? h[0].face.normal : null;
+      if (!n) return h[0].distance;
+      return Math.abs(n.y) < 0.45 ? h[0].distance : cap;
+    };
     let best = null;
-    for (const c2 of cand) {
-      for (let y = 0; y < Math.PI * 2; y += Math.PI / 8) {
-        rc.set(dir(c2.x, 1.5, c2.z), dir(-Math.sin(y), 0, -Math.cos(y))); rc.far = far;
-        const h = rc.intersectObjects(meshes, false);
-        const d2 = h.length ? h[0].distance : far;
-        if (!best || d2 > best.d) best = { x: c2.x, z: c2.z, yaw: y, d: d2 };
+    for (const c2 of top) {
+      for (let y = 0; y < Math.PI * 2; y += Math.PI / 12) {
+        const fwd = shot(c2.x, c2.z, y, far);
+        if (fwd < 9) continue;                       // nose against a wall
+        const left = facade(c2.x, c2.z, y + Math.PI / 2, 10);
+        const right = facade(c2.x, c2.z, y - Math.PI / 2, 10);
+        if (left > 9 || right > 9) continue;         // open ground or rock on a side, not a street
+        const bl = shot(c2.x, c2.z, y + Math.PI / 2, 10), br = shot(c2.x, c2.z, y - Math.PI / 2, 10);
+        if (Math.min(bl, br) < 2.2) continue;        // no facade close on either side
+        if (facade(c2.x, c2.z, y, far) >= far) continue;   // the street has to end in a building, not open desert
+        const sc = Math.min(fwd, 60) + Math.min(left, right) * 1.5 + c2.sp;
+        if (!best || sc > best.s) best = { x: c2.x, z: c2.z, yaw: y, d: fwd, s: sc, sp: c2.sp, l: left, r: right };
       }
     }
+    if (!best) {                                     // no corridor anywhere: fall back to the roomiest point
+      for (const c2 of top) {
+        for (let y = 0; y < Math.PI * 2; y += Math.PI / 12) {
+          const fwd = shot(c2.x, c2.z, y, far);
+          const sc = Math.min(fwd, 60) + c2.sp * 2;
+          if (!best || sc > best.s) best = { x: c2.x, z: c2.z, yaw: y, d: fwd, s: sc, sp: c2.sp, l: -1, r: -1 };
+        }
+      }
+    }
+    for (const m of meshes) { if (m.geometry && m.geometry.boundsTree) m.geometry.disposeBoundsTree(); }
     if (best) forcedSpawn = [best.x, 0, best.z, best.yaw];
     return c;
+  };
+
+  // Tokyo is 500k triangles of dense skyline. Everything whose centre is beyond the fog
+  // wall is invisible from inside the map, so it never needs to reach the GPU.
+  const cullFar = (c, radius) => {
+    if (!c) return 0;
+    let n = 0; const box = new THREE.Box3();
+    c.traverse(o => {
+      if (!o.isMesh || !o.visible) return;
+      box.setFromObject(o);
+      const cx = (box.min.x + box.max.x) / 2, cz = (box.min.z + box.max.z) / 2;
+      const dmin = Math.max(Math.abs(cx), Math.abs(cz)) - Math.max(box.max.x - box.min.x, box.max.z - box.min.z) / 2;
+      if (dmin > radius) { o.visible = false; n++; }
+    });
+    return n;
   };
 
   // deterministic scatter: the same map every time he loads it
@@ -751,7 +867,7 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
     blockers.push([0, 0]);
     scatter(12, [-56, 56], [-56, 56], [[0, 0, 40]]);
   } else if (id === 'tokyo') {
-    fitModel(assets.gltf.tokyoCity, 228, null);    // shopfront 2.4u = 3.1 m, block 175u wide
+    cullFar(fitModel(assets.gltf.tokyoCity, 228, null), 58);    // shopfront 2.4u = 3.1 m, block 175u wide
     blockers.push([0, 0]);
     scatter(14, [-100, 100], [-100, 100], [[0, 0, 60]]);
   }
