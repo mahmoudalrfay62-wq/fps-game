@@ -193,6 +193,9 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
     if (!/sleeve|glove/i.test(mn)) return;
     n.material.metalness = 0;
     n.material.metalnessMap = null;
+    // The sleeve is an open tube: with front faces only, looking up into it showed straight
+    // through the model, which is the hole the user described. Drawing both sides closes it.
+    n.material.side = THREE.DoubleSide;
     n.material.needsUpdate = true;
   });
 
@@ -232,8 +235,28 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
     g.updateMatrixWorld(true);
     return true;
   };
-  let armDeg = 118;
+  let armDeg = 96;
   swingArm(armDeg);
+
+  // A dark inner surface inside the wrist end of the sleeve, so the tube reads as fabric with
+  // something inside it rather than as a hollow shell, from any pitch.
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8),
+    new THREE.MeshStandardMaterial({ color: 0x14161a, roughness: 1, metalness: 0, side: THREE.DoubleSide }));
+  cap.renderOrder = 10; cap.frustumCulled = false;
+  vm.add(cap);
+  const _cw = new THREE.Vector3(), _ce = new THREE.Vector3(), _cd = new THREE.Vector3();
+  const placeCap = () => {
+    if (!hdL || !laL) { cap.visible = false; return; }
+    g.updateMatrixWorld(true);
+    _cw.setFromMatrixPosition(hdL.matrixWorld);
+    _ce.setFromMatrixPosition(laL.matrixWorld);
+    _cd.subVectors(_ce, _cw).normalize();
+    const p = _cw.clone().addScaledVector(_cd, 1.0);
+    cap.position.copy(vm.worldToLocal(p));
+    cap.scale.setScalar(1.6);
+    cap.visible = true;
+  };
+  placeCap();
 
   if (false) {  // tune hooks disabled for shipping
     window.__vm = vm; window.__BB = THREE.Box3; window.__T = THREE;
@@ -269,7 +292,7 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
   }
 
   return {
-    tick: dt => { mixer.update(dt); stepRain(dt); stepDrops(dt); },
+    tick: dt => { mixer.update(dt); stepRain(dt); stepDrops(dt); placeCap(); },
     shoot: () => { shootAct = oneShot(clips.shoot); },
     // The reload clip is 5.625 s and the game's reload window is shorter, so the clip is
     // time-scaled to finish exactly inside it instead of being cut off halfway.

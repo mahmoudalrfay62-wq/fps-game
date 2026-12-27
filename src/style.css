@@ -46,7 +46,7 @@ html.rot,html.rot body{background:#000}
 
 #crosshair{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:46px;height:46px;
   transition:width .08s linear,height .08s linear}
-#crosshair img{width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 0 2px rgba(0,0,0,.95)) drop-shadow(0 0 1px rgba(0,0,0,.9));opacity:.96}
+#crosshair svg{width:100%;height:100%;display:block;filter:drop-shadow(0 0 2px rgba(0,0,0,.95)) drop-shadow(0 0 1px rgba(0,0,0,.9));opacity:.96}
 #hitmarker{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:30px;height:30px;opacity:0}
 #hitmarker img{width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 0 3px rgba(255,60,60,.9))}
 #hitmarker.show{animation:hm .26s ease-out}
@@ -77,228 +77,60 @@ html.rot,html.rot body{background:#000}
 
 
 /* ---------------- MENU ---------------- */
-#menu{position:fixed;inset:0;z-index:40;display:flex;align-items:center;justify-content:center;
-  background:linear-gradient(180deg,rgba(4,6,9,.55),rgba(4,6,9,.88))}
-#menuBg{position:absolute;inset:0;background-size:cover;background-position:center;filter:blur(1.5px) brightness(.72) saturate(1.05);z-index:-1}
+/* Call of Duty style: the backdrop is the hero, sharp and full bleed, with a soft dark
+   gradient over the left third and the bottom so the text stays readable. No card, no panel,
+   no border around the whole thing. */
+#menu{position:fixed;inset:0;z-index:40;display:block;overflow:hidden}
+#menuBg{position:absolute;inset:0;background-size:cover;background-position:center;filter:none;z-index:-2}
+#menu::before{content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;
+  background:linear-gradient(90deg,rgba(4,6,9,.94) 0%,rgba(4,6,9,.80) 24%,rgba(4,6,9,.18) 50%,rgba(4,6,9,0) 64%),
+             linear-gradient(0deg,rgba(4,6,9,.88) 0%,rgba(4,6,9,.30) 26%,rgba(4,6,9,0) 46%)}
 #charPreview{position:absolute;left:6px;bottom:0;width:132px;height:min(330px,92vh);pointer-events:none;z-index:1;
   filter:drop-shadow(0 12px 26px rgba(0,0,0,.65))}
-@media (max-width:760px){#charPreview{width:104px;height:min(240px,88vh);left:2px}}
-@media (max-width:700px){#charPreview{display:none}}
-.menuCard{width:min(560px,92vw);max-height:92vh;overflow:auto;
-  background:linear-gradient(180deg,rgba(8,11,15,.80),rgba(8,11,15,.90)),url('../assets/ui/menu-metal.jpg') center/cover;
-  border:1px solid rgba(255,255,255,.09);border-radius:6px;padding:26px 26px 20px;backdrop-filter:blur(9px)}
-.menuCard h1{font-family:'Rajdhani';font-weight:700;font-size:54px;margin:0;letter-spacing:6px;line-height:1}
-.menuCard h1 span{color:var(--accent)}
-.tag{margin:6px 0 20px;color:var(--dim);font-size:13px}
-button{font-family:'Cairo';cursor:pointer;border:none;border-radius:3px;font-weight:700}
-.big{width:100%;padding:15px;font-size:17px;background:linear-gradient(180deg,#ff8a3d,#e8551a);color:#12060a;
-  letter-spacing:.4px;box-shadow:0 6px 22px rgba(255,110,40,.28)}
-.big:active{transform:translateY(1px)}
-.ghost{width:100%;padding:12px;font-size:14px;background:transparent;color:var(--ink);
-  border:1px solid rgba(255,255,255,.18);margin-top:10px}
-.roomsHead{display:flex;justify-content:space-between;align-items:center;margin:22px 0 8px;
-  font-size:12px;color:var(--dim)}
-.mini{background:rgba(255,255,255,.09);color:var(--ink);font-size:11px;padding:4px 10px}
-#rooms{display:flex;flex-direction:column;gap:6px;max-height:180px;overflow:auto}
-.room{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;
-  background:rgba(255,255,255,.055);border:1px solid rgba(255,255,255,.07);border-radius:3px;
-  font-size:13px;cursor:pointer}
-.room:hover{background:rgba(255,122,47,.16);border-color:rgba(255,122,47,.4)}
-.room .pl{font-family:'Rajdhani';font-weight:700;color:var(--accent2);font-size:13px}
-.roomEmpty{color:var(--dim);font-size:12px;padding:12px;text-align:center;border:1px dashed rgba(255,255,255,.12)}
-.controls{display:grid;grid-template-columns:1fr 1fr;gap:4px 14px;margin-top:18px;font-size:11.5px;color:var(--dim)}
-.controls b{color:var(--ink);font-family:'Rajdhani';font-weight:700;letter-spacing:.5px}
-.netstat{margin-top:10px;font-size:11px;color:var(--dim);min-height:14px}
-
-/* ---------------- END ---------------- */
-#endScreen{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;
-  background:rgba(4,6,9,.82);backdrop-filter:blur(6px)}
-.endCard{width:min(430px,90vw);text-align:center;background:rgba(10,13,18,.9);padding:30px 26px;
-  border:1px solid rgba(255,255,255,.1);border-radius:6px}
-.endCard h2{font-family:'Cairo';font-weight:700;font-size:38px;margin:0 0 14px}
-.endCard h2.win{color:var(--good)} .endCard h2.lose{color:var(--danger)}
-#endStats{font-family:'Rajdhani';font-weight:600;font-size:15px;color:var(--dim);margin-bottom:22px;line-height:1.7}
-#endStats b{color:var(--ink);font-weight:700;font-size:19px}
-
-/* ---------------- LOADER ---------------- */
-#loader{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;
-  background:#05070a;transition:opacity .4s}
-.loadBox{width:min(360px,80vw);text-align:center}
-.loadTitle{font-family:'Rajdhani';font-weight:700;font-size:34px;letter-spacing:9px;color:var(--ink);margin-bottom:16px}
-.loadBarWrap{height:3px;background:rgba(255,255,255,.12);overflow:hidden}
-#loadBar{display:block;height:100%;width:0%;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width .2s}
-#loadTxt{margin-top:10px;font-size:12px;color:var(--dim);font-family:'Rajdhani';letter-spacing:1px}
-
-/* ---------------- touch controls (touch devices only) ---------------- */
-/* Edge insets that follow the notch: when #app is rotated for a portrait-held phone the
-   game's left edge is the phone's top, its right edge is the phone's bottom. */
-:root{--sal:env(safe-area-inset-left,0px);--sar:env(safe-area-inset-right,0px);
-  --sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);
-  --cl:var(--sal);--cr:var(--sar);--cb:var(--sab)}
-html.rot{--cl:var(--sat);--cr:var(--sab);--cb:var(--sal)}
-
-#touch{position:absolute;inset:0;pointer-events:none;z-index:24;display:none}
-body.touch #touch{display:block}
-body.touch #bottomLeft{bottom:calc(186px + var(--cb))}
-body.touch #bottomRight{bottom:calc(150px + var(--cb))}
-#stickBase{position:absolute;width:132px;height:132px;border-radius:50%;
-  border:2px solid rgba(255,255,255,.26);background:rgba(255,255,255,.06);
-  pointer-events:none;opacity:.26;transition:opacity .12s linear;
-  left:calc(26px + var(--cl));top:calc(100% - 158px - var(--cb))}
-#stickBase.on{opacity:.92}
-#stickBase.sprint{border-color:rgba(255,190,80,.85);box-shadow:0 0 14px rgba(255,170,60,.45) inset,0 0 10px rgba(255,170,60,.35)}
-#stickBase.sprint #stickKnob{background:rgba(255,190,90,.55)}
-#stickKnob{position:absolute;left:50%;top:50%;width:56px;height:56px;margin:-28px 0 0 -28px;
-  border-radius:50%;background:rgba(255,255,255,.30);border:2px solid rgba(255,255,255,.55);
-  box-shadow:0 2px 10px rgba(0,0,0,.35)}
-.tbtn{position:absolute;pointer-events:auto;touch-action:none;border-radius:50%;
-  display:flex;align-items:center;justify-content:center;padding:0;
-  font-family:'Cairo',sans-serif;font-weight:700;font-size:15px;letter-spacing:.5px;
-  color:#ffe9d8;background:radial-gradient(circle at 50% 42%,rgba(255,122,47,.30),rgba(255,122,47,.12));
-  border:2px solid rgba(255,190,150,.5);box-shadow:0 4px 16px rgba(0,0,0,.35);
-  backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);opacity:.72;
-  transition:opacity .12s linear,transform .06s linear}
-.tbtn.on{opacity:1;background:radial-gradient(circle at 50% 42%,rgba(255,140,60,.58),rgba(255,122,47,.30))}
-.tbtn:active{transform:scale(.96)}
-#btnFire{right:calc(26px + var(--cr));bottom:calc(24px + var(--cb));width:96px;height:96px;font-size:16px}
-#btnReload{right:calc(134px + var(--cr));bottom:calc(34px + var(--cb));width:62px;height:62px;font-size:12px;color:#dfe7ee;
-  background:radial-gradient(circle at 50% 42%,rgba(255,255,255,.16),rgba(255,255,255,.06));
-  border-color:rgba(255,255,255,.34)}
-#btnReload.on{background:radial-gradient(circle at 50% 42%,rgba(255,255,255,.34),rgba(255,255,255,.14))}
-/* extra touch buttons: crouch, prone, weapon */
-#btnCrouch{right:calc(30px + var(--cr));bottom:calc(132px + var(--cb));width:58px;height:58px;font-size:12px;color:#dfe7ee;
-  background:radial-gradient(circle at 50% 42%,rgba(255,255,255,.16),rgba(255,255,255,.06));border-color:rgba(255,255,255,.34)}
-#btnProne{right:calc(96px + var(--cr));bottom:calc(132px + var(--cb));width:58px;height:58px;font-size:12px;color:#dfe7ee;
-  background:radial-gradient(circle at 50% 42%,rgba(255,255,255,.16),rgba(255,255,255,.06));border-color:rgba(255,255,255,.34)}
-#btnJump{right:calc(162px + var(--cr));bottom:calc(132px + var(--cb));width:58px;height:58px;font-size:12px;color:var(--accent2);
-  background:radial-gradient(circle at 50% 42%,rgba(255,209,102,.20),rgba(255,209,102,.07));border-color:rgba(255,209,102,.42)}
-#btnCrouch.on,#btnProne.on{opacity:1;color:#fff;border-color:var(--accent);
-  background:radial-gradient(circle at 50% 42%,rgba(255,122,47,.55),rgba(255,122,47,.24))}
-.tbtn.hit{opacity:1;transform:scale(.94)}
-/* on a phone the ammo block moves up under the clock so the button column owns the corner */
-body.touch #bottomRight{top:calc(58px + var(--sat));bottom:auto;right:calc(12px + var(--cr));min-width:0;padding:4px 10px 6px 16px}
-body.touch #ammoMag{font-size:36px}
-body.touch #ammoSlash{font-size:19px}
-body.touch #ammoRes{font-size:17px}
-body.touch #wname{font-size:11px;letter-spacing:2px}
-body.touch #killfeed{right:auto;left:calc(12px + var(--cl));align-items:flex-start;top:calc(58px + var(--sat))}
-body.touch #bottomLeft{bottom:calc(196px + var(--cb))}
-
-/* ---------------- two fire buttons + scope + button settings ---------------- */
-#btnAim{right:calc(26px + var(--cr));bottom:calc(122px + var(--cb));width:84px;height:84px;font-size:14px;
-  color:#eaf4ff;background:radial-gradient(circle at 50% 42%,rgba(120,180,255,.30),rgba(120,180,255,.10));
-  border-color:rgba(170,210,255,.55)}
-#btnAim.on{background:radial-gradient(circle at 50% 42%,rgba(140,200,255,.62),rgba(120,180,255,.30))}
-#btnReload{right:calc(26px + var(--cr));bottom:calc(208px + var(--cb));width:58px;height:58px;font-size:12px;color:#dfe7ee;
-  background:radial-gradient(circle at 50% 42%,rgba(255,255,255,.16),rgba(255,255,255,.06));border-color:rgba(255,255,255,.34)}
-#btnCrouch{right:calc(92px + var(--cr));bottom:calc(208px + var(--cb))}
-#btnProne{right:calc(158px + var(--cr));bottom:calc(208px + var(--cb))}
-#btnJump{right:calc(224px + var(--cr));bottom:calc(208px + var(--cb))}
-#btnGear{left:calc(12px + var(--cl));top:calc(96px + var(--sat));width:46px;height:46px;font-size:19px;
-  color:#dfe7ee;background:radial-gradient(circle at 50% 42%,rgba(255,255,255,.14),rgba(255,255,255,.05));
-  border-color:rgba(255,255,255,.3)}
-/* rifle sights: a thin ring, a soft edge darkening and one crisp reticle. No black mask,
-   so the player keeps the picture while the weapon comes up. */
-#aim{position:absolute;inset:0;z-index:23;pointer-events:none;display:none}
-#aim.on{display:block}
-#aimVig{position:absolute;inset:0;background:radial-gradient(circle at 50% 50%,rgba(0,0,0,0) 34%,rgba(0,0,0,.30) 62%,rgba(0,0,0,.72) 100%)}
-#aimRing{position:absolute;left:50%;top:50%;width:74vmin;height:74vmin;margin:-37vmin 0 0 -37vmin;border-radius:50%;
-  border:1px solid rgba(255,255,255,.16);box-shadow:inset 0 0 26px rgba(0,0,0,.45)}
-#aimRet{position:absolute;left:50%;top:50%;width:44px;height:44px;margin:-22px 0 0 -22px;
-  object-fit:contain;opacity:.9;filter:drop-shadow(0 0 2px rgba(0,0,0,.95))}
-#scope{position:absolute;inset:0;z-index:23;pointer-events:none;display:none}
-#scope.on{display:block}
-#scopeRing{position:absolute;left:50%;top:50%;width:62vmin;height:62vmin;margin:-31vmin 0 0 -31vmin;border-radius:50%;
-  box-shadow:0 0 0 200vmax rgba(0,0,0,.96),inset 0 0 60px rgba(0,0,0,.9);
-  border:3px solid rgba(0,0,0,.9)}
-#scopeRet{position:absolute;left:50%;top:50%;width:11vmin;height:11vmin;margin:-5.5vmin 0 0 -5.5vmin;
-  object-fit:contain;opacity:.95;filter:drop-shadow(0 0 2px #000)}
-#settings{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:40;width:min(560px,86%);
-  max-height:88vh;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;
-  background:rgba(10,14,18,.94);border:1px solid rgba(255,255,255,.16);border-radius:14px;padding:14px 16px 16px;
-  color:#e8eef4;font-family:'Cairo',sans-serif;box-shadow:0 20px 60px rgba(0,0,0,.6);
-  /* #hud turns pointer events off; the panel is inside it, so it has to turn them back on
-     for itself and every control in it, or the chips and sliders are dead to the touch */
-  pointer-events:auto;touch-action:auto}
-#settings *{pointer-events:auto}
-#setExit{border-color:rgba(255,120,90,.6);background:rgba(255,90,60,.22);margin-inline-end:auto}
-#settings.hidden{display:none}
-.setHead{display:flex;align-items:center;justify-content:space-between;font-weight:700;font-size:17px;margin-bottom:10px}
-#setClose{background:none;border:0;color:#cfd8e0;font-size:20px;padding:0 6px}
-#setList{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
-.setChip{padding:8px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.06);
-  color:#e8eef4;font-family:'Cairo',sans-serif;font-size:14px}
-.setChip.on{border-color:#ff8a2f;background:rgba(255,122,47,.28)}
-.setRow{display:flex;align-items:center;gap:10px;margin:8px 0}
-.setRow label{width:88px;font-size:14px;color:#b9c6d2}
-.setRow input[type=range]{flex:1;height:34px;accent-color:#ff8a2f}
-.setRow span{width:56px;text-align:left;font-size:13px;color:#9fb0bf;font-family:'Rajdhani',sans-serif}
-.setBtns{display:flex;gap:10px;justify-content:flex-end;margin-top:12px}
-.setBtns button{padding:10px 18px;border-radius:10px;border:1px solid rgba(255,255,255,.2);
-  background:rgba(255,255,255,.07);color:#e8eef4;font-family:'Cairo',sans-serif;font-size:15px}
-#setDone{border-color:#ff8a2f;background:rgba(255,122,47,.3)}
-
-/* ---------------- voice chat ---------------- */
-#micWrap{position:absolute;left:calc(12px + var(--cl));top:calc(150px + var(--sat));z-index:26;display:flex;align-items:center;gap:8px;pointer-events:auto}
-#micWrap.hidden{display:none}
-#btnMic{width:52px;height:52px;border-radius:50%;border:1px solid rgba(255,255,255,.35);padding:0;display:grid;place-items:center;
-  background:radial-gradient(circle at 50% 42%,rgba(255,255,255,.14),rgba(255,255,255,.05));color:#eaf4ff;touch-action:manipulation}
-#btnMic .bi{width:26px;height:26px;object-fit:contain;pointer-events:none;filter:drop-shadow(0 1px 2px rgba(0,0,0,.6))}
-#btnMic.live{border-color:#41d17a;background:radial-gradient(circle at 50% 42%,rgba(65,209,122,.55),rgba(30,140,80,.35));
-  box-shadow:0 0 0 0 rgba(65,209,122,.7);animation:micPulse 1.6s infinite}
-@keyframes micPulse{0%{box-shadow:0 0 0 0 rgba(65,209,122,.55)}70%{box-shadow:0 0 0 12px rgba(65,209,122,0)}100%{box-shadow:0 0 0 0 rgba(65,209,122,0)}}
-#btnMic.muted{border-color:rgba(255,255,255,.3);opacity:.75}
-#micStat{font-family:'Cairo',sans-serif;font-size:13px;padding:4px 9px;border-radius:9px;background:rgba(6,10,14,.62);
-  color:#cfd8e0;border:1px solid rgba(255,255,255,.14);white-space:nowrap}
-#micStat.live{color:#9df0bf;border-color:rgba(65,209,122,.5)}
-#micStat.warn{color:#ffcf8a;border-color:rgba(255,170,60,.5)}
-
-/* the fire buttons are painted only: the canvas reads the touch so one thumb can fire and turn */
-#btnFire,#btnAim{pointer-events:none}
-
-/* ---------------- LAN (hotspot, no internet) ---------------- */
-#lanBox{margin-top:10px;padding:10px;max-height:66vh;overflow:auto;-webkit-overflow-scrolling:touch;border-radius:12px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12)}
-#lanBox.hidden{display:none}
-.lanStep{font-size:13px;color:#cfd8e0;line-height:1.6;margin-bottom:8px}
-#lanCode{width:100%;height:96px;resize:vertical;border-radius:8px;border:1px solid rgba(255,255,255,.2);
-  background:rgba(0,0,0,.45);color:#dfe7ee;font-family:'Rajdhani',monospace;font-size:12px;padding:8px;
-  word-break:break-all;line-height:1.35}
-.lanBtns{display:flex;gap:8px;margin-top:8px}
-.lanBtns .mini{flex:1}
-
-#lanQR{display:flex;justify-content:center;margin:6px 0 8px}
-#lanQR svg{width:min(70vw,300px);height:auto;background:#fff;padding:10px;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.5)}
-#scanOv{position:fixed;inset:0;z-index:60;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px}
-#scanOv.hidden{display:none}
-#scanVid{width:min(86vw,520px);height:min(60vh,420px);object-fit:cover;border-radius:12px;background:#111}
-.scanHint{color:#dfe7ee;font-family:'Cairo',sans-serif;font-size:14px}
-
-/* drawn icons on the touch buttons (game-icons.net, CC BY 3.0) instead of words */
-.tbtn .bi{width:56%;height:56%;object-fit:contain;pointer-events:none;
-  filter:drop-shadow(0 1px 2px rgba(0,0,0,.85));opacity:.95}
-.tbtn .bi.prone{transform:rotate(90deg)}
-#btnFire .bi{width:62%;height:62%}
-#btnAim .bi{width:58%;height:58%}
-
-/* war mode: the tank button sits under the solo button, in its own colour */
-.big.war{background:linear-gradient(180deg,#7ea36b,#4d6b3c);color:#0d1408;margin-top:8px}
-#statLbl{opacity:.9}
-
-/* Short viewports (phone browser with chrome on a Galaxy S8): the whole card, map picker
-   included, has to sit inside the screen with 24 px of clearance top and bottom. Everything
-   scales down instead of the card being cropped. */
+.menuWrap{position:absolute;left:26px;top:20px;bottom:34px;width:min(380px,44vw);
+  display:flex;flex-direction:column;z-index:2}
+.brand{text-align:left}
+.brand h1{font-family:'Rajdhani';font-weight:600;font-size:26px;letter-spacing:5px;line-height:1;margin:0;color:#f4f7fa;direction:ltr;text-align:left}
+.brand h1 span{color:var(--accent)}
+.brand .tag{margin:4px 0 0;font-size:10.5px;letter-spacing:.5px;color:#7d8794;font-family:'Cairo';text-align:left}
+/* The list is Arabic, so it lives on the right third and every piece of chrome hugs its own
+   label: the bar sits immediately against the label in RTL order and the underline spans only
+   that row's own text width, never the container. */
+.menuList{position:fixed;right:26px;bottom:34px;display:flex;flex-direction:column;
+  align-items:flex-start;gap:1px;direction:rtl;z-index:3}
+.row{position:relative;display:inline-flex;align-items:center;gap:5px;min-height:44px;width:auto;max-width:100%;
+  background:none;border:0;outline:none;padding:0 0 0 16px;color:#8b95a1;
+  font-family:'Cairo';font-size:14px;text-align:right;cursor:pointer;
+  transition:color .12s ease,filter .12s ease,font-size .12s ease}
+.row .txt{display:block;text-align:right;line-height:1.12;pointer-events:none}
+.row .lbl{display:block;font-weight:500}
+.row .cap{display:block;text-align:right;font-family:'Rajdhani';font-size:8.5px;letter-spacing:1.7px;color:#5d6672;margin-top:2px}
+.row .bar{flex:0 0 auto;width:3.5px;height:30px;border-radius:1px;background:var(--accent);opacity:0;
+  transform:translateX(-4px);transition:opacity .12s ease,transform .12s ease}
+.row .u{position:absolute;left:0;right:0;bottom:2px;height:1px;opacity:0;transition:opacity .12s ease;
+  background:linear-gradient(90deg,rgba(255,122,47,.95),rgba(255,122,47,.25))}
+.row .chev{flex:0 0 auto;font-size:15px;color:#6b7480;margin-right:2px}
+.row.sel{color:#f5f8fb;font-size:16px}
+.row.sel .bar{opacity:1;transform:none}
+.row.sel .u{opacity:1}
+.row.sel .cap{color:#8b95a1}
+.row.sel .chev{color:var(--accent)}
+.row:hover,.row:active{filter:brightness(1.2);color:#e2e8ef}
+.row:hover .bar,.row:active .bar{opacity:.9;transform:none}
+#mapName{color:var(--accent);font-weight:700;margin-right:7px}
+#rooms{margin-top:6px;font-size:10.5px;color:#6b7480;max-height:38px;overflow:hidden;text-align:right}
+.hairline{position:absolute;left:0;right:0;bottom:0;height:1px;background:rgba(255,255,255,.13);z-index:3}
+.hairline span{position:absolute;left:26px;top:-15px;font-family:'Rajdhani';font-size:9.5px;
+  letter-spacing:1.5px;color:#6b7480}
 @media (max-height:460px){
-  .menuCard{width:min(520px,94vw);max-height:calc(100vh - 48px);padding:12px 16px 10px}
-  .menuCard h1{font-size:34px;letter-spacing:4px}
-  .tag{margin:2px 0 8px;font-size:11px}
-  .big{padding:9px 12px;font-size:14px}
-  .ghost{padding:7px 10px;font-size:12px;margin-top:6px}
-  .roomsHead{margin:8px 0 4px;font-size:10.5px}
-  #mapPick{gap:6px;margin:4px 0 6px}
-  .mapBtn{padding:7px 6px;font-size:12px;border-radius:9px}
-  #rooms{max-height:96px;gap:4px}
-  .room{padding:6px 9px;font-size:11.5px}
-  .controls{margin-top:8px;font-size:10px}
+  .menuWrap{top:14px;bottom:28px;left:20px;width:min(360px,46vw)}
+  .menuList{right:20px;bottom:28px}
+  .brand h1{font-size:22px;letter-spacing:4px}
+  .brand .tag{font-size:9.5px}
+  .row{min-height:44px;font-size:13px;padding-left:14px}
+  .row.sel{font-size:15px}
+  .row .cap{font-size:8px}
+  #rooms{display:none}
 }
 
 /* map picker */
