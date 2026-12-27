@@ -65,8 +65,56 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
     });
   }
 
+  // Rain on the weapon. The viewmodel is drawn in its own scene, so the world's rain never
+  // crosses it: the rifle would stay bone dry inside a storm. Two things fix that - a wet
+  // sheen on the rifle's own materials, and a thin set of streaks falling in front of the
+  // lens at the same rate as the world rain.
+  g.traverse(n => {
+    if (!n.isMesh) return;
+    for (const m of (Array.isArray(n.material) ? n.material : [n.material])) {
+      if (!m || !m.isMeshStandardMaterial) continue;
+      m.roughness = Math.min(m.roughness == null ? 0.6 : m.roughness, 0.34);
+      m.metalness = Math.max(m.metalness == null ? 0 : m.metalness, 0.28);
+      m.envMapIntensity = 1.35;
+      m.needsUpdate = true;
+    }
+  });
+  if (scene.environment && 'environmentIntensity' in scene) scene.environmentIntensity = 1.0;
+  const NR = 110, LEN = new Float32Array(NR), SPD = new Float32Array(NR);
+  const rp = new Float32Array(NR * 6);
+  for (let i = 0; i < NR; i++) {
+    const x = (Math.random() - 0.5) * 1.7, y = (Math.random() - 0.5) * 1.3, z = -0.30 - Math.random() * 1.5;
+    const l = 0.10 + Math.random() * 0.14;
+    LEN[i] = l; SPD[i] = 1.5 + Math.random() * 1.3;
+    rp[i * 6] = x; rp[i * 6 + 1] = y; rp[i * 6 + 2] = z;
+    rp[i * 6 + 3] = x + 0.016; rp[i * 6 + 4] = y - l; rp[i * 6 + 5] = z;
+  }
+  const rGeo = new THREE.BufferGeometry();
+  rGeo.setAttribute('position', new THREE.BufferAttribute(rp, 3));
+  const rMat = new THREE.LineBasicMaterial({
+    color: 0xc9dcf2, transparent: true, opacity: 0.30, blending: THREE.AdditiveBlending,
+    depthWrite: false, depthTest: false, fog: false,
+  });
+  const streaks = new THREE.LineSegments(rGeo, rMat);
+  streaks.frustumCulled = false; streaks.renderOrder = 12;
+  rig.add(streaks);
+  const stepRain = dt => {
+    const a = rGeo.attributes.position.array;
+    for (let i = 0; i < NR; i++) {
+      const o = i * 6, d = SPD[i] * dt;
+      a[o + 1] -= d; a[o + 4] -= d;
+      if (a[o + 4] < -0.62) {
+        const ny = 0.55 + Math.random() * 0.30, l = LEN[i];
+        const x = (Math.random() - 0.5) * 1.7, z = -0.30 - Math.random() * 1.5;
+        a[o] = x; a[o + 1] = ny; a[o + 2] = z;
+        a[o + 3] = x + 0.016; a[o + 4] = ny - l; a[o + 5] = z;
+      }
+    }
+    rGeo.attributes.position.needsUpdate = true;
+  };
+
   return {
-    tick: dt => mixer.update(dt),
+    tick: dt => { mixer.update(dt); stepRain(dt); },
     shoot: () => { shootAct = oneShot(shootClip); },
     reload: () => { oneShot(reloadClip); },
     group: vm,
