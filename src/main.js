@@ -877,7 +877,8 @@ function buildWeapon() {
   if (assets && assets.tex) assets.tex.dust = dustTex;
   const markTex = new THREE.TextureLoader().load('./assets/ui/particles/hitmark_01.png');
   const holeTex = new THREE.TextureLoader().load('./assets/ui/particles/hole_01.png');
-  if (assets && assets.tex) { assets.tex.hitmark = markTex; assets.tex.hole = holeTex; }
+  const splashTex = new THREE.TextureLoader().load('./assets/ui/particles/splash_ring.png');
+  if (assets && assets.tex) { assets.tex.hitmark = markTex; assets.tex.hole = holeTex; assets.tex.splash = splashTex; }
   const mat = new THREE.SpriteMaterial({ map: flashTex, color: 0xffd9a0, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, depthTest: false, opacity: 0 });
   muzzle = new THREE.Sprite(mat);
   muzzle.scale.setScalar(0.14);
@@ -1082,11 +1083,12 @@ function fireTracer(from, to) {
 // A ground splash where the round lands: a dust puff and a handful of chips that bounce once,
 // or a short spray of sparks on metal. Every sprite and every chip is created once and reused,
 // so a firefight allocates nothing and a phone does not stutter while the collector catches up.
-const IMP_N = 16, DEB_N = 64, DEC_N = 14, FL_N = 12;
+const IMP_N = 16, DEB_N = 64, DEC_N = 14, FL_N = 12, SPL_N = 14;
 const impPool = [];
 let impNext = 0, debris = null, debPos = null, debCol = null, debVel = null, debLife = null, debNext = 0;
 const decPool = []; let decNext = 0;
 const flPool = []; let flNext = 0;   // a short bright core: what makes a hit read at a glance
+const splPool = []; let splNext = 0; // a ring running out over the wet ground: what a round in water looks like
 const _zAxis = new THREE.Vector3(0, 0, 1);
 const IMP_COL = { dust: 0xe8ddc2, spark: 0xffc46a, blood: 0x9c1414 };
 const _in = new THREE.Vector3();
@@ -1118,8 +1120,11 @@ function buildImpactFx() {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(debPos, 3));
   geo.setAttribute('color', new THREE.BufferAttribute(debCol, 3));
+  // chips and droplets are drawn with the flare sprite, not as bare points: an untextured point
+  // renders as a hard square on a phone and reads as a bug, not as debris.
   debris = new THREE.Points(geo, new THREE.PointsMaterial({
-    size: 0.09, sizeAttenuation: true, vertexColors: true, transparent: true, opacity: 1, depthWrite: false,
+    size: 0.05, sizeAttenuation: true, vertexColors: true, transparent: true, opacity: 1, depthWrite: false,
+    map: texFlare, alphaTest: 0.02, blending: THREE.AdditiveBlending,
   }));
   debris.frustumCulled = false; debris.renderOrder = 6;
   scene.add(debris);
@@ -1134,6 +1139,20 @@ function buildImpactFx() {
     scene.add(mesh);
     flPool.push({ mesh, mat, t: 1, life: 0.14 });
   }
+  // Water takes a round differently from a wall: a ring runs out across the wet surface and the
+  // water it throws comes straight back up. No mark is left, because water closes over.
+  const texRing = (assets.tex && assets.tex.splash) || null;
+  for (let i = 0; i < SPL_N; i++) {
+    const mat = new THREE.MeshBasicMaterial({
+      map: texRing, color: 0xcfe6ff, transparent: true, opacity: 0,
+      depthWrite: false, depthTest: false, fog: false, blending: THREE.AdditiveBlending,
+    });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.visible = false; mesh.frustumCulled = false; mesh.renderOrder = 5;
+    scene.add(mesh);
+    splPool.push({ mesh, mat, t: 1, life: 0.55, s0: 0.14, grow: 1.55 });
+  }
   // the mark a round leaves: a dark hole with a chipped light rim. It is what still reads at 6-8 m,
   // where a puff is only a few pixels, so it is drawn a little larger than life on purpose.
   const mq = new THREE.PlaneGeometry(1, 1);
@@ -1145,8 +1164,15 @@ function buildImpactFx() {
     const mesh = new THREE.Mesh(mq, mat);
     mesh.visible = false; mesh.frustumCulled = false; mesh.renderOrder = 4;
     scene.add(mesh);
-    decPool.push({ mesh, mat, op: 0.95, t: 1, life: 9 });
+    decPool.push({ mesh, mat, op: 1.0, t: 1, life: 9 });
   }
+}
+
+/** Which surface the round landed on. The ground normal is the reliable tell: a wet street
+ *  takes a round as water, a wall takes it as a hole. */
+function surfaceKind(normal, obj) {
+  if (normal && normal.y > 0.72) return 'water';
+  return impactKindFor(obj);
 }
 
 /** metal throws sparks, everything else throws dust: read from the surface that was hit */
@@ -1155,18 +1181,18 @@ function impactKindFor(obj) {
   return /container|metal|steel|barrel|pipe|lamp|gate|tank|car|iron/i.test(mn) ? 'spark' : 'dust';
 }
 
-function emitChip(at, n, metal) {
+function emitChip(at, n, metal, water) {
   const i = debNext; debNext = (debNext + 1) % DEB_N;
   const k = i * 3;
   debPos[k] = at.x + n.x * 0.03; debPos[k + 1] = at.y + n.y * 0.03; debPos[k + 2] = at.z + n.z * 0.03;
-  const sp = metal ? 3.4 : 1.5;
-  debVel[k] = n.x * sp + (Math.random() - 0.5) * 1.7;
-  debVel[k + 1] = n.y * sp + Math.random() * 1.8 + 0.5;
-  debVel[k + 2] = n.z * sp + (Math.random() - 0.5) * 1.7;
-  debLife[i] = metal ? 0.26 : 0.8 + Math.random() * 0.4;
-  debCol[k] = 1;
-  debCol[k + 1] = metal ? 0.78 : 0.93;
-  debCol[k + 2] = metal ? 0.38 : 0.74;
+  const sp = water ? 1.2 : metal ? 3.4 : 1.5;
+  debVel[k] = n.x * sp + (Math.random() - 0.5) * (water ? 1.1 : 1.7);
+  debVel[k + 1] = (water ? 1.7 : n.y * sp) + Math.random() * (water ? 1.1 : 1.8) + 0.4;
+  debVel[k + 2] = n.z * sp + (Math.random() - 0.5) * (water ? 1.1 : 1.7);
+  debLife[i] = water ? 0.28 + Math.random() * 0.16 : metal ? 0.26 : 0.8 + Math.random() * 0.4;
+  debCol[k] = water ? 0.82 : 1;
+  debCol[k + 1] = water ? 0.92 : metal ? 0.78 : 0.93;
+  debCol[k + 2] = water ? 1 : metal ? 0.38 : 0.74;
   debris.geometry.attributes.color.needsUpdate = true;
 }
 
@@ -1180,20 +1206,35 @@ function impact(at, normal, kind) {
   const e = impPool[impNext]; impNext = (impNext + 1) % IMP_N;
   e.mesh.position.copy(at).addScaledVector(_in, 0.04);
   e.mesh.quaternion.copy(camera.quaternion);
-  e.s0 = metal ? 0.12 : kind === 'blood' ? 0.16 : 0.50 + Math.random() * 0.14;
-  e.grow = metal ? 1.4 : 2.4;
-  e.life = metal ? 0.2 : kind === 'blood' ? 0.24 : 0.50;
+  // a wall hit is a hole with chips, not a smoke ball: the puff stays small and thin so the
+  // dark mark under it reads. Water keeps a slightly bigger one for the ring to sit in.
+  e.s0 = metal ? 0.09 : kind === 'blood' ? 0.14 : kind === 'water' ? 0.20 : 0.10 + Math.random() * 0.03;
+  e.grow = metal ? 1.3 : kind === 'water' ? 1.8 : 1.5;
+  e.life = metal ? 0.18 : kind === 'blood' ? 0.22 : kind === 'water' ? 0.34 : 0.26;
   e.t = 0;
   e.mat = metal ? e.matSpark : e.matDust;
   e.mesh.material = e.mat;
   e.mat.color.setHex(metal ? IMP_COL.spark : kind === 'blood' ? 0xb03030 : 0xfff0d4);
   e.mat.opacity = 1;
+  e.op0 = metal ? 0.8 : kind === 'water' ? 0.34 : 0.30;
   e.mat.rotation = Math.random() * 6.28;
   e.mesh.scale.setScalar(e.s0);
   e.mesh.visible = true;
+  if (kind === 'water' && splPool.length) {
+    const s = splPool[splNext]; splNext = (splNext + 1) % SPL_N;
+    s.life = 0.62; s.grow = 2.1; s.s0 = 0.18;
+    s.mesh.position.copy(at).addScaledVector(_in, 0.02);
+    s.mesh.rotation.set(-Math.PI / 2, 0, Math.random() * 6.28);
+    s.mesh.scale.setScalar(s.s0);
+    s.mat.opacity = 1.0;
+    s.mesh.visible = true;
+    s.t = 0;
+    for (let i = 0; i < 7; i++) emitChip(at, _in, false, true);
+    return;                                   // no hole, no flash, no chips of masonry
+  }
   if (kind !== 'blood' && decPool.length) {
     const d = decPool[decNext]; decNext = (decNext + 1) % DEC_N;
-    const size = metal ? 0.50 : 0.95 + Math.random() * 0.10;
+    const size = metal ? 0.26 : 0.58 + Math.random() * 0.07;
     d.mesh.position.copy(at).addScaledVector(_in, 0.015);
     d.mesh.quaternion.setFromUnitVectors(_zAxis, _in);
     d.mesh.rotateZ(Math.random() * 6.28);
@@ -1207,11 +1248,11 @@ function impact(at, normal, kind) {
     const f = flPool[flNext]; flNext = (flNext + 1) % FL_N;
     f.mesh.position.copy(at).addScaledVector(_in, 0.05);
     f.mesh.quaternion.copy(camera.quaternion);
-    f.mesh.scale.setScalar(metal ? 0.40 : 0.70);
+    f.mesh.scale.setScalar(metal ? 0.24 : 0.30);
     f.mat.opacity = 1.0;
     f.t = 0; f.mesh.visible = true;
   }
-  const chips = metal ? 10 : kind === 'blood' ? 0 : 12;
+  const chips = metal ? 8 : kind === 'blood' ? 0 : 6;
   for (let i = 0; i < chips; i++) emitChip(at, _in, metal);
 }
 
@@ -1221,9 +1262,16 @@ function updateImpacts(dt) {
     if (!e.mesh.visible) continue;
     e.t += dt / e.life;
     if (e.t >= 1) { e.mesh.visible = false; e.mat.opacity = 0; continue; }
-    e.mat.opacity = 0.85 * Math.pow(1 - e.t, 1.1);
+    e.mat.opacity = (e.op0 == null ? 0.85 : e.op0) * Math.pow(1 - e.t, 1.1);
     e.mesh.scale.setScalar(e.s0 * (1 + e.t * e.grow));
     e.mesh.quaternion.copy(camera.quaternion);
+  }
+  for (const s of splPool) {
+    if (!s.mesh.visible) continue;
+    s.t += dt / s.life;
+    if (s.t >= 1) { s.mesh.visible = false; s.mat.opacity = 0; continue; }
+    s.mat.opacity = Math.pow(1 - s.t, 1.5);
+    s.mesh.scale.setScalar(s.s0 + s.t * (s.grow || 1.55));
   }
   for (const f of flPool) {
     if (!f.mesh.visible) continue;
@@ -1378,7 +1426,7 @@ async function loadWorld(kind) {
   }
   colliders.push(...world.statics);
   state.edgeR = world.edgeR || 0;
-  if (kind === 'tokyo' || kind === 'desert') { wetCity(); addRain(); }
+  if (kind === 'tokyo' || kind === 'desert') { wetCity(); wetGround(world.groundMesh); addRain(); }
   // the player collides with the map through the BVH collider list, so rebuild it after a swap
   if (bots) { bots.colliders = colliders; }
 }
@@ -1787,7 +1835,7 @@ function pause() {
 
 /** verification hooks only: find a wall and stand in front of it (never shipped) */
 
-if (false) {  // debug hooks disabled for shipping
+if (false) {  // verification hooks disabled for shipping
   window.__mo = () => { const s = devMotion && devMotion.state; return s ? { live: s.live, rx: +s.rx.toFixed(4), rz: +s.rz.toFixed(4), px: +s.px.toFixed(4), py: +s.py.toFixed(4) } : null; };
   window.__dev = (b, g) => { const e = new Event('deviceorientation'); Object.defineProperty(e, 'beta', { value: b }); Object.defineProperty(e, 'gamma', { value: g }); window.dispatchEvent(e); return true; };
   window.__bbox = () => {
@@ -1805,6 +1853,7 @@ if (false) {  // debug hooks disabled for shipping
     return { x0: Math.round(x0), y0: Math.round(y0), x1: Math.round(x1), y1: Math.round(y1), w: Math.round(x1 - x0), h: Math.round(y1 - y0) };
   };
   window.__hideW = on => { weaponRig.visible = !on; return true; };
+  window.__look = (yaw, pitch) => { if (yaw != null) player.yaw = yaw; if (pitch != null) player.pitch = pitch; return [+player.yaw.toFixed(2), +player.pitch.toFixed(2)]; };
   window.__proj = (x, y, z) => {
     const v = new THREE.Vector3(x, y, z).project(weaponCam);
     return [Math.round((v.x * 0.5 + 0.5) * window.innerWidth), Math.round((-v.y * 0.5 + 0.5) * window.innerHeight)];
@@ -1987,7 +2036,7 @@ function shoot(now) {
   } else if (hits.length) {
     const h = hits[0];
     const wn = h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld) : dir.clone().negate();
-    impact(h.point, wn, impactKindFor(h.object));
+    impact(h.point, wn, surfaceKind(wn, h.object));
     fireTracer(origin.clone().add(dir.clone().multiplyScalar(0.6)), h.point);
   } else {
     fireTracer(origin.clone().add(dir.clone().multiplyScalar(0.6)), origin.clone().add(dir.clone().multiplyScalar(60)));
@@ -2423,20 +2472,23 @@ function simulate(dt) {
 let rain = null;
 function addRain() {
   if (rain) return;
-  const N = 2600;
+  // Rain reads as rain when the streaks are short, slanted by the wind and not all the same:
+  // the old sheet of long bright lines looked like scratches on the lens, not weather.
+  const N = 3000;
   const pos = new Float32Array(N * 6);
   const vel = new Float32Array(N);
+  const SLANT = 0.14;                       // wind lean, x drift per unit of fall
   for (let i = 0; i < N; i++) {
-    const x = (Math.random() - 0.5) * 34, y = Math.random() * 22, z = (Math.random() - 0.5) * 34;
-    const len = 0.8 + Math.random() * 1.2;
+    const x = (Math.random() - 0.5) * 36, y = Math.random() * 24, z = (Math.random() - 0.5) * 36;
+    const len = 0.30 + Math.random() * 0.55;
     pos[i * 6] = x; pos[i * 6 + 1] = y; pos[i * 6 + 2] = z;
-    pos[i * 6 + 3] = x + 0.05; pos[i * 6 + 4] = y - len; pos[i * 6 + 5] = z;
-    vel[i] = 22 + Math.random() * 12;
+    pos[i * 6 + 3] = x + len * SLANT; pos[i * 6 + 4] = y - len; pos[i * 6 + 5] = z;
+    vel[i] = 30 + Math.random() * 16;
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  const m = new THREE.LineBasicMaterial({ color: 0xd6e6f7, transparent: true, opacity: 0.55,
-    blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, fog: false });
+  const m = new THREE.LineBasicMaterial({ color: 0xc8dcf0, transparent: true, opacity: 0.34,
+    blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, fog: true });
   const lines = new THREE.LineSegments(g, m);
   lines.frustumCulled = false;
   lines.renderOrder = 2;
@@ -2444,19 +2496,58 @@ function addRain() {
   rain = { lines, pos, vel, N };
   console.log('[r] rain on', N);
 }
+let rainRing = 0;
+/** a raindrop landing, not a round: a small ring that closes in a third of a second */
+function rainSplash() {
+  if (!splPool.length || !camera) return;
+  const s = splPool[splNext]; splNext = (splNext + 1) % SPL_N;
+  const a = Math.random() * Math.PI * 2, r = 1.5 + Math.random() * 8.5;
+  s.mesh.position.set(camera.position.x + Math.sin(a) * r, 0.03, camera.position.z + Math.cos(a) * r);
+  s.mesh.rotation.set(-Math.PI / 2, 0, Math.random() * 6.28);
+  s.s0 = 0.05; s.grow = 0.38; s.life = 0.30;
+  s.mesh.scale.setScalar(s.s0);
+  s.mat.opacity = 0.55;
+  s.mesh.visible = true;
+  s.t = 0;
+}
+
 function updateRain(dt) {
   if (!rain) return;
   const { pos, vel, N, lines } = rain;
   for (let i = 0; i < N; i++) {
     let y = pos[i * 6 + 1] - vel[i] * dt;
-    if (y < 0) y += 22;
-    const len = 0.45 + (vel[i] - 22) / 12 * 0.75;
+    if (y < 0) y += 24;
+    const len = 0.30 + (vel[i] - 30) / 16 * 0.55;
     pos[i * 6 + 1] = y;
     pos[i * 6 + 4] = y - len;
+    pos[i * 6] = pos[i * 6 + 3] - len * 0.14;
   }
   lines.position.set(camera.position.x, 0, camera.position.z);
   lines.geometry.attributes.position.needsUpdate = true;
+  rainRing += dt;
+  while (rainRing > 0.055) { rainRing -= 0.055; rainSplash(); }
 }
+/** The street after rain: dark, low roughness and enough metalness to carry the sky, so the
+ *  sunset lands on it as a sheen instead of the flat grey plate it was. */
+function wetGround(g) {
+  if (!g) return 0;
+  let n = 0;
+  g.traverse(o => {
+    if (!o.isMesh || !o.material) return;
+    const m = o.material;
+    if (m.roughness == null) return;
+    if (!m.userData || !m.userData.wet0) {
+      m.userData = m.userData || {};
+      m.userData.wet0 = { r: m.roughness, mt: m.metalness, c: m.color ? m.color.clone() : null, e: m.envMapIntensity };
+    }
+    if (o.parent === g && o.material === m && m.transparent) { m.opacity = 0.42; m.roughness = 0.18; m.metalness = 0.55; m.envMapIntensity = 2.2; n++; return; }
+    m.roughness = 0.16; m.metalness = 0.6; m.envMapIntensity = 2.2;
+    if (m.color) m.color.multiplyScalar(0.62);
+    m.needsUpdate = true; n++;
+  });
+  return n;
+}
+
 function wetCity() {
   if (!worldGroup) return 0;
   let n = 0;

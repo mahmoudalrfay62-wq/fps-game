@@ -514,7 +514,7 @@ const PALETTE = {
   market:    { sky: 0x7a4222, fog: [0x6b3a1e, 22, 96], sun: [0xff9a4a, 2.4],  hemi: [0xd8a878, 0x3a2a1c, 0.8],  ground: 0xb08a5c, night: false, bg: 0.20, envI: 0.35, spawn: [0, 0, 30, 0] },
   port:      { sky: 0x9fb6cc, fog: [0x9db2c6, 40, 155], sun: [0xffe0bc, 3.0], hemi: [0xc4d6ea, 0x4a4030, 0.95], ground: 0x8f8f88, night: false, bg: 0.26, envI: 0.45, spawn: [0, 0, 34, 0] },
   desert:    { sky: 0xd8b98c, fog: [0xdcc39a, 40, 190], sun: [0xfff0d0, 4.4], hemi: [0xf0dcb8, 0x8a6a3c, 0.9], ground: 0xc8a878, night: false, bg: 0.28, envI: 0.5, spawn: [0, 0, 30, 0] },
-  tokyo:     { sky: 0x121a2e, fog: [0x1a2440, 7, 115], sun: [0xffd9c0, 2.0], hemi: [0x8a7ec8, 0x241a2a, 1.5], ground: 0x5a5f68, night: true,  bg: 0.16, envI: 0.42, spawn: [0, 0, 30, 0] },
+  tokyo:     { sky: 0x2c1a2c, fog: [0x3a2233, 6, 96], sun: [0xffb070, 3.1], hemi: [0xffb98a, 0x1a1220, 1.35], ground: 0x5a5f68, night: true,  bg: 0.16, envI: 0.42, spawn: [0, 0, 30, 0], sunPos: [-72, 15, -30] },
   garage:    { sky: 0x0c1512, fog: [0x0e1a16, 12, 80], sun: [0xb9e6cc, 2.7], hemi: [0x3a6a56, 0x17110b, 2.4], ground: 0x787b74, night: true, bg: 0.13, envI: 0.34, spawn: [0, 0, 28, 0] },
   fort:      { sky: 0xc4d6e8, fog: [0xd6c6a4, 55, 190], sun: [0xfff4dc, 4.2], hemi: [0xd6e4f5, 0x8a6a3c, 0.85], ground: 0xd2ab7c, night: false, bg: 0.30, envI: 0.50, spawn: [0, 0, 26, 0] },
 };
@@ -540,7 +540,8 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
   if (S) S.fog = fog;
 
   const sun = new THREE.DirectionalLight(P.sun[0], P.sun[1]);
-  sun.position.set(P.night ? -30 : -38, P.night ? 40 : 26, 20);
+  const sp = P.sunPos || [P.night ? -30 : -38, P.night ? 40 : 26, 20];
+  sun.position.set(sp[0], sp[1], sp[2]);
   sun.castShadow = true;
   sun.shadow.mapSize.set(low ? 512 : 1024, low ? 512 : 1024);
   const d = 46;

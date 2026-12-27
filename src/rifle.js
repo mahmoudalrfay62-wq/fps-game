@@ -113,6 +113,33 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
     rGeo.attributes.position.needsUpdate = true;
   };
 
+  // Droplets on the weapon. The street is under rain, so the gun is too: specks that land on
+  // the body and blink out, scattered over the space the rifle actually occupies.
+  const ND = 34;
+  const dpos = new Float32Array(ND * 3), dlife = new Float32Array(ND);
+  const scatterDrop = i => {
+    dpos[i * 3] = 0.12 + Math.random() * 0.36;
+    dpos[i * 3 + 1] = -0.34 + Math.random() * 0.30;
+    dpos[i * 3 + 2] = -0.52 - Math.random() * 0.72;
+    dlife[i] = 0.06 + Math.random() * 0.16;
+  };
+  for (let i = 0; i < ND; i++) scatterDrop(i);
+  const dgeo = new THREE.BufferGeometry();
+  dgeo.setAttribute('position', new THREE.BufferAttribute(dpos, 3));
+  const drops = new THREE.Points(dgeo, new THREE.PointsMaterial({
+    color: 0xdcecff, size: 0.014, sizeAttenuation: true, transparent: true, opacity: 0.85,
+    depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
+  }));
+  drops.frustumCulled = false; drops.renderOrder = 11;
+  rig.add(drops);
+  const stepDrops = dt => {
+    for (let i = 0; i < ND; i++) {
+      dlife[i] -= dt;
+      if (dlife[i] <= 0) scatterDrop(i);
+    }
+    dgeo.attributes.position.needsUpdate = true;
+  };
+
   // The delivered sleeve and glove draw exactly as they shipped: they are the arm of the asset
   // the user pointed at, and with a studio environment on the scene they read as fabric.
   // The sleeve and glove ship a metalness map that is one flat colour: a 1-bit 1024x1024 PNG
@@ -205,7 +232,7 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
   }
 
   return {
-    tick: dt => { mixer.update(dt); stepRain(dt); },
+    tick: dt => { mixer.update(dt); stepRain(dt); stepDrops(dt); },
     shoot: () => { shootAct = oneShot(clips.shoot); },
     // The reload clip is 5.625 s and the game's reload window is shorter, so the clip is
     // time-scaled to finish exactly inside it instead of being cut off halfway.
