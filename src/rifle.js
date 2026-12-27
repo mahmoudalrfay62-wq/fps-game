@@ -74,7 +74,7 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
   // start, the magazine-out beat spikes at 3.6 s, the magazine-in beat at 5.1 s, padding after
   // 5.3 s. The game plays the 3.15 s to 5.25 s window, which is both beats and nothing else:
   // 2.13 s at 30 fps, played at 1.0x.
-  if (clips.reload) clips.reload = THREE.AnimationUtils.subclip(clips.reload, 'ReloadBeats', 95, 158, 30);
+  if (clips.reload) clips.reload = THREE.AnimationUtils.subclip(clips.reload, 'ReloadBeats', 63, 159, 30)   // 2.1 s to 5.3 s: 3.2 s of animation;
   // All five clips the GLB ships are wired. Take is the held/idle loop, Shoot and Reload are
   // one-shots that hand back to it, Watch and Hide are exposed for the win and loss states.
   const idle = clips.take ? mixer.clipAction(clips.take) : null;
@@ -272,8 +272,28 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
     g.updateMatrixWorld(true);
     return true;
   };
-  let armDeg = 96;
+  let armDeg = 66;
   swingArm(armDeg);
+
+  // The sleeve ships as an open tube whose far (shoulder) end collapses into long stretched
+  // spikes that sweep across the frame. That is the "eaten away" silhouette the user rejected
+  // twice: a torn, finned edge, not fabric. The mesh is skinned to the arm skeleton, so its own
+  // node transform still applies on top of the skinning; rotating it about the wrist turns the
+  // tube's length behind the receiver and down, and only a short rounded cuff of fabric is left
+  // beside the weapon. No clip plane, no cut face, and nothing of the arm is removed.
+  {
+    let sleeve = null;
+    g.traverse(n => { if (n.isSkinnedMesh && /sleeve/i.test((n.material && n.material.name) || '')) sleeve = n; });
+    if (sleeve && hdL) {
+      g.updateMatrixWorld(true);
+      const wrist = new THREE.Vector3().setFromMatrixPosition(hdL.matrixWorld);
+      const pivot = sleeve.parent.worldToLocal(wrist.clone());
+      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -60 * Math.PI / 180);
+      sleeve.quaternion.copy(q);
+      sleeve.position.copy(pivot.sub(q.clone().multiply(pivot)));
+      sleeve.updateMatrixWorld(true);
+    }
+  }
 
   // A dark inner surface inside the wrist end of the sleeve, so the tube reads as fabric with
   // something inside it rather than as a hollow shell, from any pitch.
@@ -303,7 +323,7 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
   };
   placeCap();
 
-  if (false) {  // tune hooks disabled for shipping
+  if (false) {  // verification hooks disabled for shipping
     window.__vm = vm; window.__BB = THREE.Box3; window.__T = THREE;
     window.__reloadDur = () => (clips.reload ? +clips.reload.duration.toFixed(3) : null);
     window.__reloadProfile = () => {
