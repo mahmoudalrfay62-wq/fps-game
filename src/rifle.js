@@ -35,10 +35,46 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
 
   const mixer = new THREE.AnimationMixer(g);
   const find = n => ar.animations.find(c2 => (c2.name || '').endsWith(n));
+  // The asset's Reload clip is 5.625 s with dead air at both ends: the animation only moves for
+  // part of it. Squeezing the whole clip into the reload window made it a twitch. Find the span
+  // where the tracks actually move, trim to it, and play that at 1.0x.
+  const trimToMotion = (clip, name) => {
+    if (!clip) return clip;
+    let first = clip.duration, last = 0;
+    for (const tr of clip.tracks) {
+      const v = tr.values, sz = tr.getValueSize(), n = Math.floor(v.length / sz);
+      if (n < 3) continue;
+      let f = -1, l = -1;
+      for (let i = 1; i < n; i++) {
+        let d = 0;
+        for (let k = 0; k < sz; k++) d += Math.abs(v[i * sz + k] - v[k]);
+        if (d > 2e-3) { f = i; break; }
+      }
+      for (let i = n - 2; i >= 0; i--) {
+        let d = 0;
+        for (let k = 0; k < sz; k++) d += Math.abs(v[i * sz + k] - v[(n - 1) * sz + k]);
+        if (d > 2e-3) { l = i; break; }
+      }
+      if (f > 0 || l > 0) {
+        first = Math.min(first, tr.times[Math.max(0, f)]);
+        last = Math.max(last, tr.times[Math.min(n - 1, Math.max(l, f))]);
+      }
+    }
+    if (!(last > first + 0.15)) return clip;
+    const fps = 30;
+    const a = Math.max(0, Math.floor(first * fps) - 1), b = Math.ceil(last * fps) + 1;
+    const out = THREE.AnimationUtils.subclip(clip, name, a, b, fps);
+    return out;
+  };
   const clips = {
     take: find('Take'), shoot: find('Shoot'), reload: find('Reload'),
     watch: find('Watch'), hide: find('Hide'),
   };
+  // Measured motion profile of the asset's Reload clip (energy per 0.1 s): dead air at the
+  // start, the magazine-out beat spikes at 3.6 s, the magazine-in beat at 5.1 s, padding after
+  // 5.3 s. The game plays the 3.15 s to 5.25 s window, which is both beats and nothing else:
+  // 2.13 s at 30 fps, played at 1.0x.
+  if (clips.reload) clips.reload = THREE.AnimationUtils.subclip(clips.reload, 'ReloadBeats', 95, 158, 30);
   // All five clips the GLB ships are wired. Take is the held/idle loop, Shoot and Reload are
   // one-shots that hand back to it, Watch and Hide are exposed for the win and loss states.
   const idle = clips.take ? mixer.clipAction(clips.take) : null;
@@ -269,6 +305,22 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
 
   if (false) {  // tune hooks disabled for shipping
     window.__vm = vm; window.__BB = THREE.Box3; window.__T = THREE;
+    window.__reloadDur = () => (clips.reload ? +clips.reload.duration.toFixed(3) : null);
+    window.__reloadProfile = () => {
+      const c = ar.animations.find(a => (a.name || '').endsWith('Reload'));
+      if (!c) return null;
+      const dur = c.duration, step = 0.1, out = [];
+      for (let t = 0; t < dur; t += step) {
+        let e = 0;
+        for (const tr of c.tracks) {
+          const v = tr.values, sz = tr.getValueSize(), n = Math.floor(v.length / sz);
+          const i = Math.min(n - 2, Math.max(0, Math.round((t / dur) * (n - 1))));
+          for (let k = 0; k < sz; k++) e += Math.abs(v[(i + 1) * sz + k] - v[i * sz + k]);
+        }
+        out.push([+t.toFixed(1), +e.toFixed(3)]);
+      }
+      return out;
+    };
     window.__armclip = z => z;
     window.__armSwing = deg => { armDeg = deg; return swingArm(deg); };
     window.__shoulder = () => { try { g.updateMatrixWorld(true); const S = new THREE.Vector3().setFromMatrixPosition(uaL.matrixWorld); const c = rig.parent; c.updateMatrixWorld(true); const v = S.clone().applyMatrix4(new THREE.Matrix4().copy(c.matrixWorld).invert()); const p = S.clone().project(c); return { camSpace: v.toArray().map(n => +n.toFixed(3)), ndc: [+p.x.toFixed(3), +p.y.toFixed(3), +p.z.toFixed(3)] }; } catch (e) { return { err: String(e) }; } };
@@ -307,7 +359,7 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
     // time-scaled to finish exactly inside it instead of being cut off halfway.
     reload: (secs) => {
       reloadAct = oneShot(clips.reload);
-      if (reloadAct && secs > 0.1) reloadAct.timeScale = clips.reload.duration / secs;
+      if (reloadAct && secs > 0.1) reloadAct.timeScale = clips.reload.duration / secs;   // 1.0 when the window matches the clip
     },
     watch: () => { oneShot(clips.watch); },
     hide: () => { oneShot(clips.hide); },

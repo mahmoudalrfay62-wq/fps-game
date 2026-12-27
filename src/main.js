@@ -19,7 +19,7 @@ const CFG = {
   walk: 5.4, sprint: 8.2, crouchSpeed: 2.6,
   jump: 6.6, gravity: 22, coyote: 0.12, jumpBuf: 0.15,
   magSize: 30, reserve: 150, rpm: 750, damage: 26, headMul: 2.4,
-  reloadTime: 2.2, matchTime: 300, scoreToWin: 30,
+  reloadTime: 2.13, matchTime: 300, scoreToWin: 30,
 };
 
 // near/far/minMul: damage falls off between near and far metres, down to minMul of the base.
@@ -284,13 +284,22 @@ function loadBtnCfg() {
 function applyBtnCfg() {
   if (!document.body.classList.contains('touch')) return;
   const cfg = loadBtnCfg(), def = readDefaults(), { w, h } = appBox();
+  // Saved settings can put a button anywhere, including off the screen: the live page had the aim
+  // button 140 px wide with its bottom edge 4 px past the 390 px viewport. Every button is clamped
+  // inside the app box with an 8 px margin, and the size is capped so one control cannot grow into
+  // a different family from the rest.
+  const M = 8;
   BTN_IDS.forEach(id => {
     const el = $(id); if (!el) return;
     const c = cfg[id] || def[id]; if (!c) return;
+    const cap = id === 'btnAim' ? 96 : 120;
+    const s = Math.round(Math.max(44, Math.min(c.s, cap, Math.min(w, h) - 2 * M)));
+    const left = Math.max(M, Math.min(w - s - M, c.x / 100 * w - s / 2));
+    const top = Math.max(M, Math.min(h - s - M, c.y / 100 * h - s / 2));
     el.style.right = 'auto'; el.style.bottom = 'auto';
-    el.style.left = (c.x / 100 * w - c.s / 2) + 'px';
-    el.style.top = (c.y / 100 * h - c.s / 2) + 'px';
-    el.style.width = c.s + 'px'; el.style.height = c.s + 'px';
+    el.style.left = left + 'px';
+    el.style.top = top + 'px';
+    el.style.width = s + 'px'; el.style.height = s + 'px';
   });
 }
 
@@ -1906,6 +1915,7 @@ if (false) {  // verification hooks disabled for shipping
   window.__hideW = on => { weaponRig.visible = !on; return true; };
   window.__pp = () => player ? { p: [+player.pos.x.toFixed(2), +player.pos.y.toFixed(2), +player.pos.z.toFixed(2)],
     v: [+player.vel.x.toFixed(2), +player.vel.y.toFixed(2), +player.vel.z.toFixed(2)], onGround: player.onGround } : null;
+  window.__stick = () => ({ phase: state.phase, alive: state.alive, moveId: tMove.id, mx: +tMove.x.toFixed(2), my: +tMove.y.toFixed(2), lookId: tLook.id });
   window.__doReload = () => { state.ammo = 4; updateHud(); reload(); return { ammo: state.ammo, reloading: state.reloading }; };
   window.__clips = () => { const rv = weaponRig.userData.rifle; return rv && rv.clips ? rv.clips : null; };
   window.__look = (yaw, pitch) => { if (yaw != null) player.yaw = yaw; if (pitch != null) player.pitch = pitch; return [+player.yaw.toFixed(2), +player.pitch.toFixed(2)]; };
