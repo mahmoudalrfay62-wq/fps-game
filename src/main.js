@@ -1,6 +1,6 @@
 // main.js — game loop, player, weapon, HUD wiring.
 import * as THREE from 'three';
-import { loadAssets, buildWorld, buildWarWorld, buildMapWorld, MAPS, SPAWNS } from './world.js';
+import { loadAssets, buildWorld, buildWarWorld, buildMapWorld, MAPS, SPAWNS, mapAssetLoaded, ensureMapAssets, prefetchMapFiles } from './world.js';
 import { War, Tank, TANK } from './tanks.js';
 import { Bots } from './bots.js';
 import { Sfx } from './sfx.js';
@@ -144,6 +144,12 @@ async function boot() {
       .then(r => { const u = () => r.update().catch(() => {}); setTimeout(u, 1500);
         addEventListener('visibilitychange', () => { if (!document.hidden) u(); }); })
       .catch(() => {});
+    // background: cache the city maps after the menu is up, so offline still has every map
+    navigator.serviceWorker.ready.then(() => {
+      const go = () => setTimeout(() => { prefetchMapFiles(); }, 2500);
+      if (navigator.serviceWorker.controller) go();
+      else navigator.serviceWorker.addEventListener('controllerchange', go, { once: true });
+    }).catch(() => {});
   }
   wireSettings();
   wireLan();
@@ -1410,7 +1416,15 @@ function setPos(x, y, z, yaw, pitch) {
   player.pos.set(x, y, z); player.yaw = yaw; player.pitch = pitch || 0;
 }
 
-function startMatch(mode, noLock, kind) {
+async function startMatch(mode, noLock, kind) {
+  // a city map that has not been picked before downloads now, behind the loading screen
+  const wantFirst = kind || state.map || 'yard';
+  if (wantFirst !== state.map && !mapAssetLoaded(assets, wantFirst)) {
+    const ld = $('loader');
+    if (ld) { ld.classList.remove('hidden'); ld.style.opacity = '1'; }
+    await ensureMapAssets(assets, wantFirst);
+    if (ld) { ld.style.opacity = '0'; setTimeout(() => ld.classList.add('hidden'), 320); }
+  }
   $('menu').classList.add('hidden');
   $('hud').classList.remove('hidden');
   $('endScreen').classList.add('hidden');

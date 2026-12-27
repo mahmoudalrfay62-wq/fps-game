@@ -38,8 +38,6 @@ const MODELS = {
   fpRifle: 'models/fp-rifle.glb',
   fortWall: 'models/fort-wall.glb',
   tankA: 'models/tank-leopard.glb',
-  desertCity: 'models/map-desert.glb',
-  tokyoCity: 'models/map-tokyo.glb',
   weaponsPack: 'models/weapons-pack.glb',
   hero: 'models/player-velikan.glb',
   tankB: 'models/tank-b.glb',
@@ -50,6 +48,38 @@ export const SPAWNS = [
   new THREE.Vector3(-21, 0, -22), new THREE.Vector3(21, 0, -22), new THREE.Vector3(0, 0, -24),
   new THREE.Vector3(-26, 0, 0), new THREE.Vector3(26, 0, 0),
 ];
+
+// The two city maps are 9 MB between them, and a phone on mobile data should not have to
+// download a map it never picks. They load the first time that map is chosen, not at boot.
+const LAZY_MAPS = {
+  desert: ['desertCity', 'models/map-desert.glb'],
+  tokyo: ['tokyoCity', 'models/map-tokyo.glb'],
+};
+let lazyLoader = null;
+export function mapAssetLoaded(assets, id) {
+  const e = LAZY_MAPS[id];
+  return !e || !!(assets.gltf && assets.gltf[e[0]]);
+}
+// Once the menu is up and the phone is idle, pull the city maps down in the background so
+// the service worker has them cached: a hotspot guest with no internet still gets every map.
+export function prefetchMapFiles() {
+  const paths = Object.values(LAZY_MAPS).map(e => A + e[1]);
+  return Promise.all(paths.map(p => fetch(p, { cache: 'force-cache' })
+    .then(r => (r && r.ok ? r.arrayBuffer() : null))
+    .catch(() => null)));
+}
+
+export async function ensureMapAssets(assets, id) {
+  const e = LAZY_MAPS[id];
+  if (!e) return;
+  const [key, path] = e;
+  if (assets.gltf[key]) return;
+  if (!lazyLoader) { lazyLoader = new GLTFLoader(); lazyLoader.setMeshoptDecoder(MeshoptDecoder); }
+  await new Promise(res => lazyLoader.load(A + path,
+    g => { assets.gltf[key] = g; res(); },
+    undefined,
+    err => { console.warn('map asset failed', path, err); res(); }));
+}
 
 export async function loadAssets(onProgress) {
   const loader = new GLTFLoader();
