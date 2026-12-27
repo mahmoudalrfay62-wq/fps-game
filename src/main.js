@@ -76,9 +76,26 @@ const isTouch = matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|
 // landscape ourselves: the OS orientation lock is tried first, and when the browser refuses,
 // #app is rotated so the player never sees an upright, half-drawn scene and is never told
 // to rotate the device.
+let BASE_PR = 1, renderScale = 1;
+
+// Landscape keeps its 74 deg vertical FOV. A tall portrait window would squeeze the
+// horizontal FOV to under 40 deg at that setting, so the vertical FOV opens up until the
+// horizontal one is at least 55 deg, capped so the view does not turn into a fisheye.
+function fovFor(aspect) {
+  const base = 74;
+  if (!(aspect > 0) || aspect >= 1) return base;
+  const hHalf = Math.atan(Math.tan(base * Math.PI / 360) * aspect);
+  const wantH = 55 * Math.PI / 360;
+  if (hHalf >= wantH) return base;
+  return Math.min(95, 2 * Math.atan(Math.tan(wantH) / aspect) * 180 / Math.PI);
+}
+
 function viewport() {
-  const rot = innerHeight > innerWidth * 1.02;
-  return { rot, w: rot ? innerHeight : innerWidth, h: rot ? innerWidth : innerHeight };
+  // Never rotate the game to fake landscape. A rotated #app drew the HUD, the world and the
+  // weapon a quarter turn sideways on a phone held upright, which is unplayable. The OS
+  // landscape lock is still asked for on the first touch (enterImmersive); when it is
+  // refused the game simply fills the viewport upright and lets the camera aspect follow.
+  return { rot: false, w: innerWidth, h: innerHeight };
 }   // peerId -> {group, mixer, pos, ry, hp, name}
 
 // ------------------------------------------------------------------ boot
@@ -162,7 +179,10 @@ async function boot() {
     };
   }
   // 0.7 render scale on a phone: ~half the pixels of 1.0, upscaled by the browser
-  renderer.setPixelRatio(Q.has('capture') ? 1 : (LOW ? 0.8 : Math.min(devicePixelRatio || 1, 1.5)));
+  // the backing store follows the real device pixel ratio (capped), not a fixed fraction of
+  // CSS pixels: on a dpr-3 phone the old ratio drew at a third of the screen's resolution.
+  BASE_PR = Q.has('capture') ? 1 : Math.min(devicePixelRatio || 1, LOW ? 1.5 : 2);
+  renderer.setPixelRatio(BASE_PR * renderScale);
   const vp0 = viewport();
   document.documentElement.classList.toggle('rot', vp0.rot);
   renderer.setSize(vp0.w, vp0.h);
@@ -671,8 +691,8 @@ function wireLan() {
 function layout() {
   const vp = viewport();
   document.documentElement.classList.toggle('rot', vp.rot);
-  if (renderer) renderer.setSize(vp.w, vp.h);
-  if (camera) { camera.aspect = vp.w / vp.h; camera.updateProjectionMatrix(); }
+  if (renderer) { renderer.setPixelRatio(BASE_PR * renderScale); renderer.setSize(vp.w, vp.h); }
+  if (camera) { camera.aspect = vp.w / vp.h; camera.fov = fovFor(camera.aspect); camera.updateProjectionMatrix(); }
   if (weaponCam) { weaponCam.aspect = vp.w / vp.h; weaponCam.updateProjectionMatrix(); }
   try { if (btnDefaults) applyBtnCfg(); } catch (e) {}
 }
@@ -688,6 +708,7 @@ function enterImmersive() {
       if (o && o.lock) { const p = o.lock('landscape'); if (p && p.catch) p.catch(() => {}); }
     } catch (e) {}
   };
+  const want = () => { try { return screen.orientation && /^landscape/.test(screen.orientation.type); } catch (e) { return false; } };
   try {
     const el = document.documentElement;
     if (!document.fullscreenElement && el.requestFullscreen) {
@@ -695,6 +716,22 @@ function enterImmersive() {
       if (p && p.then) p.then(lockLandscape).catch(lockLandscape); else lockLandscape();
     } else lockLandscape();
   } catch (e) { lockLandscape(); }
+  // The lock is only granted from a user gesture and only once fullscreen is real, and some
+  // phones refuse the first attempt. Keep asking on the next few taps until the screen
+  // reports landscape; each attempt is silent and harmless.
+  if (!want() && !enterImmersive.__retry) {
+    enterImmersive.__retry = 0;
+    const again = () => {
+      enterImmersive.__retry++;
+      if (!document.fullscreenElement) { try { const p = document.documentElement.requestFullscreen({ navigationUI: 'hide' }); if (p && p.catch) p.catch(() => {}); } catch (e) {} }
+      lockLandscape();
+      setTimeout(layout, 260);
+      if (want() || enterImmersive.__retry > 6) {
+        removeEventListener('touchend', again); removeEventListener('click', again);
+      }
+    };
+    addEventListener('touchend', again); addEventListener('click', again);
+  }
   setTimeout(layout, 260);
 }
 
@@ -2125,9 +2162,9 @@ let qStep = 0, qFrames = 0, qTime = 0;
 const Q_STEPS = ['full', 'render 0.7', 'simple materials', 'render 0.5'];
 function applyQualityStep(step) {
   const vp = viewport();
-  if (step === 1) { renderer.setPixelRatio(0.7); renderer.setSize(vp.w, vp.h); }
+  if (step === 1) { renderScale = 0.7; layout(); }
   if (step === 2) simplifyWorldMaterials();
-  if (step === 3) { renderer.setPixelRatio(0.6); renderer.setSize(vp.w, vp.h); }
+  if (step === 3) { renderScale = 0.6; layout(); }
   console.log('[q] step', step, Q_STEPS[step] || '');
 }
 function simplifyWorldMaterials() {

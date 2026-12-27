@@ -13,9 +13,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#05070a;color:var(--in
 canvas#c{position:absolute;inset:0;width:100%;height:100%;display:block}
 /* the app box: fills the screen, and on a portrait-held phone it presents landscape by itself */
 #app{position:fixed;inset:0;overflow:hidden;background:#05070a;touch-action:none}
-html.rot #app{inset:auto;top:50%;left:50%;width:100vh;height:100vw;
-  width:100dvh;height:100dvw;transform:translate(-50%,-50%) rotate(90deg)}
-html.rot,html.rot body{background:#000}
+/* no rotation fallback: the game is never turned sideways on a portrait phone */
 .hidden{display:none !important}
 .num{font-family:'Rajdhani',sans-serif;font-weight:700;font-variant-numeric:tabular-nums}
 
@@ -132,7 +130,7 @@ button{font-family:'Cairo';cursor:pointer;border:none;border-radius:3px;font-wei
 :root{--sal:env(safe-area-inset-left,0px);--sar:env(safe-area-inset-right,0px);
   --sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);
   --cl:var(--sal);--cr:var(--sar);--cb:var(--sab)}
-html.rot{--cl:var(--sat);--cr:var(--sab);--cb:var(--sal)}
+
 #touch{position:absolute;inset:0;pointer-events:none;z-index:24;display:none}
 body.touch #touch{display:block}
 body.touch #bottomLeft{bottom:calc(186px + var(--cb))}
@@ -277,3 +275,21 @@ body.touch #bottomLeft{bottom:calc(196px + var(--cb))}
   color:#ffdcbb;font-size:14px;font-weight:600;font-family:inherit}
 .mapBtn:active{transform:translateY(1px)}
 .mapBtn.war{border-color:rgba(150,200,120,.6);color:#d6f0c2;background:rgba(18,26,14,.85)}
+
+/* ---------------- portrait phones ---------------- */
+/* The game is never rotated; on a tall screen the HUD moves to where a thumb and an eye
+   expect it: score and timer on one compact row, ammo under the top-right corner, health
+   just above the stick, action buttons above the fire button. */
+@media (orientation:portrait){
+  #topbar{top:10px;gap:10px}
+  #scoreBox{font-size:20px;padding:3px 12px;gap:7px}
+  #scoreBox .lbl{font-size:10px}
+  #timer{font-size:17px;padding:3px 10px}
+  #killfeed{top:52px;right:10px}
+  body.touch #bottomRight{top:calc(50px + var(--sat));right:calc(8px + var(--cr))}
+  body.touch #ammoMag{font-size:30px}
+  body.touch #bottomLeft{bottom:calc(196px + var(--cb));left:calc(16px + var(--cl));width:210px}
+  #statLbl{font-size:11px}
+  #hpVal{font-size:20px}
+  .tbtn{width:54px;height:54px}
+}

@@ -561,6 +561,7 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
   const placed = [];      // cover: what the spawn should look at
   const blockers = [];    // everything solid, poles included: what the spawn must not stand in
   let forcedSpawn = null; // a map made of one downloaded model picks its own spawn by ray
+  let cityBB = null;      // the block's footprint, for the street-spawn scan
   const box = (m, x, z, ry, size, y = 0) => {
     if (!m) return;
     blockers.push([x, z]);
@@ -618,16 +619,23 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
 
     const rc = new THREE.Raycaster();
     let CLR = 3.2;                    // chest-height clearance the spawn scan demands
+    // Sample the height field across the WHOLE block, not a 60 m patch in the middle. The
+    // old window sat inside one cluster of buildings, so the "street level" it found was a
+    // roof: the whole city was shifted down until that roof was y=0 and the player spawned
+    // on top of it, looking down at the street.
+    const bbS = new THREE.Box3().setFromObject(c);
+    const stepS = Math.max(2, footprint / 48);
     const hits = [];
-    for (let gx = -30; gx <= 30; gx += 3) {
-      for (let gz = -26; gz <= 26; gz += 3) {
-        rc.set(new THREE.Vector3(gx, 60, gz), new THREE.Vector3(0, -1, 0)); rc.far = 120;
+    for (let gx = bbS.min.x; gx <= bbS.max.x; gx += stepS) {
+      for (let gz = bbS.min.z; gz <= bbS.max.z; gz += stepS) {
+        rc.set(new THREE.Vector3(gx, bbS.max.y + 40, gz), new THREE.Vector3(0, -1, 0));
+        rc.far = (bbS.max.y - bbS.min.y) + 80;
         const h = rc.intersectObjects(meshes, false);
         if (h.length) hits.push(h[0].point.y);
       }
     }
     hits.sort((p, q) => p - q);
-    const floorY = hits.length ? hits[Math.floor(hits.length * 0.18)] : b1.min.y;
+    const floorY = hits.length ? hits[Math.floor(hits.length * 0.12)] : b1.min.y;
     c.position.y = -floorY + 0.04;
     // city meshes: no shadow work and normal frustum culling. Both were off before, which
     // meant every triangle of the block was drawn and shadowed every frame on every device.
@@ -640,7 +648,7 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
     if (proxy) { statics.push(proxy); try { proxy.geometry.computeBoundsTree(); } catch (e) {} }
     const colMeshes = proxy ? [proxy, g] : meshes;   // the plate is the floor under him
     if (spawnConst) { forcedSpawn = spawnConst; return c; }
-    if (!measure) return c;   // only the desert measures a spawn; tokyo keeps its own street
+    if (!measure) return c;   // city maps measure a street spawn
     // measure a street spawn: open space at chest height, floor underfoot, facing the
     // longest sight line down the street
     const dir = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -651,7 +659,8 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
       }
       rc.set(dir(x, 9, z), dir(0, -1, 0)); rc.far = 14;
       const dn = rc.intersectObjects(colMeshes, false);
-      return dn.length > 0 && dn[0].point.y > -2.5 && dn[0].point.y < 2.5;
+      // street level only: a +-2.5 m window let the scan stand him on a low rooftop
+      return dn.length > 0 && dn[0].point.y > -0.8 && dn[0].point.y < 0.8;
     };
     // stand in the street, not in an alley: collect every open point, then keep the one
     // that sees furthest down a lane (that is what makes a city map read as a city)
@@ -867,11 +876,13 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
     for (const [x, z] of [[-15, 0], [15, 0], [0, -14], [0, 14]]) box(gltf.sandbag, x, z, 0, 1.8);
     scatter(20, [-30, 30], [-30, 30], [[0, 28, 9], [0, 0, 7]]);
   } else if (id === 'desert') {
-    fitModel(assets.gltf.desertCity, 131, null, true);   // door 0.030u = 2 m, town 1.97u wide
+    const dc = fitModel(assets.gltf.desertCity, 131, null, true);   // door 0.030u = 2 m, town 1.97u wide
+    if (dc) cityBB = new THREE.Box3().setFromObject(dc);
     blockers.push([0, 0]);
     scatter(12, [-56, 56], [-56, 56], [[0, 0, 40]]);
   } else if (id === 'tokyo') {
-    fitModel(assets.gltf.tokyoCity, 228, null);    // shopfront 2.4u = 3.1 m, block 175u wide
+    const tc = fitModel(assets.gltf.tokyoCity, 228, null, true);   // shopfront 2.4u = 3.1 m, block 175u wide
+    if (tc) cityBB = new THREE.Box3().setFromObject(tc);
     blockers.push([0, 0]);
     scatter(14, [-100, 100], [-100, 100], [[0, 0, 60]]);
   }
@@ -902,6 +913,48 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
     }
     if (best.score > 2.2) break;
   }
-  const spawn = forcedSpawn || [best.x, 0, best.z, best.yaw];
+  // A city map must never fall back to the prop-only ring scan: that scan knows nothing about
+  // the buildings, so it happily picks a point on top of one and the player spawns on a roof
+  // looking down at the street. Scan the block itself for a point whose floor is street level.
+  let spawn = forcedSpawn;
+  if (!spawn && cityBB) {
+    const colM = statics.filter(s2 => s2 && s2.name === 'city-proxy').concat([g]);
+    const rcs = new THREE.Raycaster();
+    const downY = (x, z) => {
+      rcs.set(new THREE.Vector3(x, cityBB.max.y + 6, z), new THREE.Vector3(0, -1, 0));
+      rcs.far = (cityBB.max.y - cityBB.min.y) + 20; rcs.firstHitOnly = true;
+      const h = rcs.intersectObjects(colM, false);
+      return h.length ? h[0].point.y : null;
+    };
+    const roomy = (x, z) => {
+      for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
+        rcs.set(new THREE.Vector3(x, 1.4, z), new THREE.Vector3(Math.sin(a), 0, Math.cos(a)));
+        rcs.far = 2.2; rcs.firstHitOnly = true;
+        if (rcs.intersectObjects(colM, false).length) return false;
+      }
+      return true;
+    };
+    const sight = (x, z, ang, cap) => {
+      rcs.set(new THREE.Vector3(x, 1.5, z), new THREE.Vector3(-Math.sin(ang), 0, -Math.cos(ang)));
+      rcs.far = cap; rcs.firstHitOnly = true;
+      const h = rcs.intersectObjects(colM, false);
+      return h.length ? h[0].distance : cap;
+    };
+    let pick = null;
+    const stepG = Math.max(5, Math.round(Math.max(cityBB.max.x - cityBB.min.x, cityBB.max.z - cityBB.min.z) / 40));
+    for (let x = cityBB.min.x + 6; x <= cityBB.max.x - 6; x += stepG) {
+      for (let z = cityBB.min.z + 6; z <= cityBB.max.z - 6; z += stepG) {
+        const fy = downY(x, z);
+        if (fy === null || Math.abs(fy) > 0.8) continue;      // street level only, never a roof
+        if (!roomy(x, z)) continue;
+        for (let a = 0; a < Math.PI * 2; a += Math.PI / 12) {
+          const d = sight(x, z, a, 46);
+          if (!pick || d > pick.d) pick = { x, z, yaw: a, d };
+        }
+      }
+    }
+    if (pick) spawn = [pick.x, 0, pick.z, pick.yaw];
+  }
+  if (!spawn) spawn = [best.x, 0, best.z, best.yaw];
   return { statics, sun, groundMesh: g, fog, env: hdri, sky: new THREE.Color(P.sky), envI: P.envI, spawn };
 }
