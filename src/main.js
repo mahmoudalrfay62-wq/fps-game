@@ -20,13 +20,13 @@ const CFG = {
   walk: 5.4, sprint: 8.2, crouchSpeed: 2.6,
   jump: 6.6, gravity: 22, coyote: 0.12, jumpBuf: 0.15,
   magSize: 30, reserve: 150, rpm: 750, damage: 26, headMul: 2.4,
-  reloadTime: 3.30, matchTime: 300, scoreToWin: 30,
+  reloadTime: 2.50, matchTime: 300, scoreToWin: 30,
 };
 
 // near/far/minMul: damage falls off between near and far metres, down to minMul of the base.
 // auto:false means one shot per press. zoom: scope field of view when aiming.
 const WEAPONS = [
-  { id:'mpx',    name:'RIFLE',  hands:true, glb:'mpx',       len:0.47, pos:[0.180,-0.225,-0.60], rot:[0, -Math.PI/2, 0], vs:0.74, dmg:24, rpm:750, mag:30, reserve:150, reload:3.30, kick:1.00, spread:0.0042, recoil:0.9,
+  { id:'mpx',    name:'RIFLE',  hands:true, glb:'mpx',       len:0.47, pos:[0.180,-0.225,-0.60], rot:[0, -Math.PI/2, 0], vs:0.74, dmg:24, rpm:750, mag:30, reserve:150, reload:2.50, kick:1.00, spread:0.0042, recoil:0.9,
     near:16, far:48, minMul:0.45, headMul:2.2, auto:true,  zoom:30, sfx:'smg' },
   { id:'p320',   name:'P320', glb:'p320',      len:0.30, pos:[0.170,-0.215,-0.46], rot:[0, -Math.PI/2, 0], dmg:32, rpm:430, mag:17, reserve:102, reload:1.55, kick:1.15, spread:0.0060, recoil:1.1, vs:0.62,
     near:12, far:40, minMul:0.50, headMul:2.6, auto:false, zoom:32, sfx:'pistol' },
@@ -809,8 +809,8 @@ function placeRifleForward(vm) {
   // The barrel was measured hanging 19 deg below the eye line, which is what read as aiming at
   // the floor. Pitching the rig up 0.26 rad (14.9 deg of barrel elevation) puts the barrel line
   // through the crosshair while the body stays where the user drew it.
-  vm.rotation.set(0.10, Math.PI + 0.06, 0); // barrel away from the eye, just above the horizon
-  vm.position.set(0.20, -0.16, -0.66);      // held at the lower right, the way a weapon is carried
+  // the viewmodel is placed by its own authored eye in src/rifle.js; this only records home
+
   vm.userData.home = { p: vm.position.clone(), r: vm.rotation.clone() };
 }
 
@@ -929,6 +929,15 @@ function buildWeapon() {
     placeRifleForward(rifleVm.group);
     const mz = measureMuzzle(rifleVm.group, weaponRig);
     if (mz) weaponRig.userData.muzzle = mz;
+    // the viewmodel is parsed in its own loader, so it is not in the scene yet when the muzzle is
+    // first measured: measure again once its parse lands, or the flash sits at the rig origin
+    const waitVm = setInterval(() => {
+      if (!rifleVm.ready) return;
+      clearInterval(waitVm);
+      placeRifleForward(rifleVm.group);
+      const m2 = measureMuzzle(rifleVm.group, weaponRig);
+      if (m2) weaponRig.userData.muzzle = m2;
+    }, 100);
     if (new URLSearchParams(location.search).has('rifletune')) {
       window.__wexp = v => { weaponExposure = v; };
       window.__envI = v => { if ('environmentIntensity' in weaponScene) weaponScene.environmentIntensity = v; };
@@ -1851,6 +1860,10 @@ function stepJump(dt) {
 
 // ------------------------------------------------------------------ input
 function wireUI() {
+  // credits: CC BY requires the attribution to be visible in the game, not only in the files
+  const credBox = $('credits');
+  if ($('btnCredits') && credBox) $('btnCredits').onclick = () => credBox.classList.remove('hidden');
+  for (const id of ['credClose', 'credDone']) if ($(id)) $(id).onclick = () => credBox && credBox.classList.add('hidden');
   $('btnSolo').onclick = () => startMatch('solo', false, 'tokyo');
   const bw = $('btnWar');
   if (bw) bw.onclick = () => startMatch('solo', false, 'war');
@@ -1953,6 +1966,8 @@ if (false) {  // verification hooks disabled for shipping
     v: [+player.vel.x.toFixed(2), +player.vel.y.toFixed(2), +player.vel.z.toFixed(2)], onGround: player.onGround } : null;
   window.__stick = () => ({ phase: state.phase, alive: state.alive, moveId: tMove.id, mx: +tMove.x.toFixed(2), my: +tMove.y.toFixed(2), lookId: tLook.id });
   window.__doReload = () => { state.ammo = 4; updateHud(); reload(); return { ammo: state.ammo, reloading: state.reloading }; };
+  window.__end = win => { endMatch(!!win); return true; };
+  window.__rs = () => ({ ammo: state.ammo, reserve: state.reserve, reloading: !!state.reloading, phase: state.phase });
   window.__clips = () => { const rv = weaponRig.userData.rifle; return rv && rv.clips ? rv.clips : null; };
   window.__look = (yaw, pitch) => { if (yaw != null) player.yaw = yaw; if (pitch != null) player.pitch = pitch; return [+player.yaw.toFixed(2), +player.pitch.toFixed(2)]; };
   window.__proj = (x, y, z) => {

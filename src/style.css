@@ -268,16 +268,16 @@ body.touch #bottomLeft{bottom:calc(196px + var(--cb))}
   border:3px solid rgba(0,0,0,.9)}
 #scopeRet{position:absolute;left:50%;top:50%;width:11vmin;height:11vmin;margin:-5.5vmin 0 0 -5.5vmin;
   object-fit:contain;opacity:.95;filter:drop-shadow(0 0 2px #000)}
-#settings{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:40;width:min(560px,86%);
+#settings,#credits{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:40;width:min(560px,86%);
   max-height:88vh;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;
   background:rgba(10,14,18,.94);border:1px solid rgba(255,255,255,.16);border-radius:14px;padding:14px 16px 16px;
   color:#e8eef4;font-family:'Cairo',sans-serif;box-shadow:0 20px 60px rgba(0,0,0,.6);
   /* #hud turns pointer events off; the panel is inside it, so it has to turn them back on
      for itself and every control in it, or the chips and sliders are dead to the touch */
   pointer-events:auto;touch-action:auto}
-#settings *{pointer-events:auto}
+#settings *,#credits *{pointer-events:auto}
 #setExit{border-color:rgba(255,120,90,.6);background:rgba(255,90,60,.22);margin-inline-end:auto}
-#settings.hidden{display:none}
+#settings.hidden,#credits.hidden{display:none}
 .setHead{display:flex;align-items:center;justify-content:space-between;font-weight:700;font-size:17px;margin-bottom:10px}
 #setClose{background:none;border:0;color:#cfd8e0;font-size:20px;padding:0 6px}
 #setList{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
@@ -362,3 +362,10 @@ body.touch #bottomLeft{bottom:calc(196px + var(--cb))}
   color:#ffdcbb;font-size:14px;font-weight:600;font-family:inherit}
 .mapBtn:active{transform:translateY(1px)}
 .mapBtn.war{border-color:rgba(150,200,120,.6);color:#d6f0c2;background:rgba(18,26,14,.85)}
+
+#credits{max-height:80vh}
+.credRow{padding:5px 0;border-bottom:1px solid rgba(255,255,255,.08);font-size:14px;line-height:1.45;direction:ltr;text-align:left}
+.credRow b{color:#ffb072}
+#credits{max-height:84vh}
+.credRow a{color:#9fd0ff;word-break:break-all}
+.credNote{margin-top:10px;font-size:12.5px;color:#9fb0c0;direction:ltr;text-align:left}
