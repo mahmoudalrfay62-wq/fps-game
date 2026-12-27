@@ -2,8 +2,8 @@
 // authored file (see assets/manifest.json for URL + licence of each one).
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -37,7 +37,11 @@ const MODELS = {
   sandbag: 'models/prop-sandbag.glb',
   fpRifle: 'models/fp-rifle.glb',
   fortWall: 'models/fort-wall.glb',
-  tankA: 'models/tank-a.glb',
+  tankA: 'models/tank-leopard.glb',
+  desertCity: 'models/map-desert.glb',
+  tokyoCity: 'models/map-tokyo.glb',
+  weaponsPack: 'models/weapons-pack.glb',
+  hero: 'models/player-velikan.glb',
   tankB: 'models/tank-b.glb',
 };
 
@@ -454,6 +458,8 @@ export const MAPS = [
   { id: 'port',      name: 'الميناء',        kind: 'map' },
   { id: 'fort',      name: 'القلعة',         kind: 'map' },
   { id: 'garage',    name: 'الموقف',         kind: 'map' },
+  { id: 'desert',    name: 'المدينة الصحراوية', kind: 'map' },
+  { id: 'tokyo',     name: 'طوكيو',          kind: 'map' },
   { id: 'war',       name: 'حرب الدبابات',   kind: 'war' },
 ];
 
@@ -462,6 +468,8 @@ const PALETTE = {
   warehouse: { sky: 0x121a26, fog: [0x141c28, 12, 88], sun: [0xb6cbe8, 2.1], hemi: [0x4a5d78, 0x1a140e, 1.9], ground: 0x7b7f83, night: true,  bg: 0.12, envI: 0.35, spawn: [0, 0, 32, 0] },
   market:    { sky: 0x7a4222, fog: [0x6b3a1e, 22, 96], sun: [0xff9a4a, 2.4],  hemi: [0xd8a878, 0x3a2a1c, 0.8],  ground: 0xb08a5c, night: false, bg: 0.20, envI: 0.35, spawn: [0, 0, 30, 0] },
   port:      { sky: 0x9fb6cc, fog: [0x9db2c6, 40, 155], sun: [0xffe0bc, 3.0], hemi: [0xc4d6ea, 0x4a4030, 0.95], ground: 0x8f8f88, night: false, bg: 0.26, envI: 0.45, spawn: [0, 0, 34, 0] },
+  desert:    { sky: 0xd8b98c, fog: [0xdcc39a, 40, 190], sun: [0xfff0d0, 4.4], hemi: [0xf0dcb8, 0x8a6a3c, 0.9], ground: 0xc8a878, night: false, bg: 0.28, envI: 0.5, spawn: [0, 0, 30, 0] },
+  tokyo:     { sky: 0x121a2e, fog: [0x1a2440, 30, 165], sun: [0xffd9c0, 2.0], hemi: [0x8a7ec8, 0x241a2a, 1.5], ground: 0x5a5f68, night: true,  bg: 0.16, envI: 0.42, spawn: [0, 0, 30, 0] },
   garage:    { sky: 0x0c1512, fog: [0x0e1a16, 12, 80], sun: [0xb9e6cc, 2.7], hemi: [0x3a6a56, 0x17110b, 2.4], ground: 0x787b74, night: true, bg: 0.13, envI: 0.34, spawn: [0, 0, 28, 0] },
   fort:      { sky: 0xc4d6e8, fog: [0xd6c6a4, 55, 190], sun: [0xfff4dc, 4.2], hemi: [0xd6e4f5, 0x8a6a3c, 0.85], ground: 0xd2ab7c, night: false, bg: 0.30, envI: 0.50, spawn: [0, 0, 26, 0] },
 };
@@ -507,11 +515,78 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
   const cont = [gltf.containerRed, gltf.containerGreen, gltf.containerBlue];
   const placed = [];      // cover: what the spawn should look at
   const blockers = [];    // everything solid, poles included: what the spawn must not stand in
+  let forcedSpawn = null; // a map made of one downloaded model picks its own spawn by ray
   const box = (m, x, z, ry, size, y = 0) => {
     if (!m) return;
     blockers.push([x, z]);
     if (m !== gltf.lamp && m !== gltf.pipes && m !== gltf.wallLamp) placed.push([x, z]);
     add(place(m, { x, y, z, ry, size }));
+  };
+
+  // A map that is one downloaded model (Desert City, Tokyo): scale it to a fixed footprint,
+  // set it down on the surface the player actually walks on rather than its lowest vertex
+  // (both dioramas carry rock or terrain under the streets), and measure a street spawn.
+  const fitModel = (g, footprint, spawnConst) => {
+    if (!g) return null;
+    const c = g.scene.clone(true);
+    const b0 = new THREE.Box3().setFromObject(c);
+    const s0 = b0.getSize(new THREE.Vector3());
+    c.scale.setScalar(footprint / Math.max(s0.x, s0.z, 0.001));
+    const b1 = new THREE.Box3().setFromObject(c);
+    c.position.x = -(b1.min.x + b1.max.x) / 2;
+    c.position.z = -(b1.min.z + b1.max.z) / 2;
+    c.updateMatrixWorld(true);
+    const meshes = [];
+    c.traverse(n => { if (n.isMesh) meshes.push(n); });
+    for (const m of meshes) {
+      if (m.geometry && !m.geometry.boundsTree) { try { m.geometry.computeBoundsTree(); } catch (e) { /* ignore */ } }
+    }
+    const rc = new THREE.Raycaster();
+    const hits = [];
+    for (let gx = -30; gx <= 30; gx += 3) {
+      for (let gz = -26; gz <= 26; gz += 3) {
+        rc.set(new THREE.Vector3(gx, 60, gz), new THREE.Vector3(0, -1, 0)); rc.far = 120;
+        const h = rc.intersectObjects(meshes, false);
+        if (h.length) hits.push(h[0].point.y);
+      }
+    }
+    hits.sort((p, q) => p - q);
+    const floorY = hits.length ? hits[Math.floor(hits.length * 0.18)] : b1.min.y;
+    c.position.y = -floorY + 0.04;
+    c.traverse(n => { if (n.isMesh) { n.castShadow = false; n.receiveShadow = true; n.frustumCulled = false; } });
+    add(c);
+    if (spawnConst) { forcedSpawn = spawnConst; return c; }
+    // measure a street spawn: open space at chest height, floor underfoot, facing the
+    // longest sight line down the street
+    const dir = (x, y, z) => new THREE.Vector3(x, y, z);
+    const openAt = (x, z) => {
+      for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
+        rc.set(dir(x, 1.2, z), dir(Math.sin(a), 0, Math.cos(a))); rc.far = 3.2;
+        if (rc.intersectObjects(meshes, false).length) return false;
+      }
+      rc.set(dir(x, 9, z), dir(0, -1, 0)); rc.far = 14;
+      const dn = rc.intersectObjects(meshes, false);
+      return dn.length > 0 && dn[0].point.y > -2.5 && dn[0].point.y < 2.5;
+    };
+    let sp = null;
+    for (let r = 6; r <= 30 && !sp; r += 3) {
+      for (let a = 0; a < Math.PI * 2; a += Math.PI / 12) {
+        const x = Math.sin(a) * r, z = Math.cos(a) * r;
+        if (openAt(x, z)) { sp = { x, z }; break; }
+      }
+    }
+    if (sp) {
+      let bs = -1, byaw = 0;
+      for (let y = 0; y < Math.PI * 2; y += Math.PI / 16) {
+        rc.set(dir(sp.x, 1.5, sp.z), dir(-Math.sin(y), 0, -Math.cos(y))); rc.far = 40;
+        const h = rc.intersectObjects(meshes, false);
+        const sc = h.length ? h[0].distance : 40;
+        if (sc > bs) { bs = sc; byaw = y; }
+      }
+      forcedSpawn = [sp.x, 0, sp.z, byaw];
+      console.log('[spawn]', JSON.stringify(forcedSpawn), 'floorY', floorY);
+    }
+    return c;
   };
 
   // deterministic scatter: the same map every time he loads it
@@ -625,6 +700,14 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
     for (const [x, z] of [[-15, -14], [15, -14], [-15, 14], [15, 14], [0, -22], [0, 22]]) box(gltf.lamp, x, z, 0, 5.2);
     for (const [x, z] of [[-15, 0], [15, 0], [0, -14], [0, 14]]) box(gltf.sandbag, x, z, 0, 1.8);
     scatter(20, [-30, 30], [-30, 30], [[0, 28, 9], [0, 0, 7]]);
+  } else if (id === 'desert') {
+    fitModel(assets.gltf.desertCity, 80, [6.4, 0, 6.4, 5.3014]);
+    blockers.push([0, 0]);
+    scatter(12, [-34, 34], [-34, 34], [[0, 0, 34]]);
+  } else if (id === 'tokyo') {
+    fitModel(assets.gltf.tokyoCity, 80, [6, 0, 0, 1.5708]);
+    blockers.push([0, 0]);
+    scatter(10, [-34, 34], [-34, 34], [[0, 0, 34]]);
   }
 
   // Pick the spawn by looking through it: stand clear of every prop, then choose the
@@ -653,6 +736,6 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
     }
     if (best.score > 2.2) break;
   }
-  const spawn = [best.x, 0, best.z, best.yaw];
+  const spawn = forcedSpawn || [best.x, 0, best.z, best.yaw];
   return { statics, sun, groundMesh: g, fog, env: hdri, sky: new THREE.Color(P.sky), envI: P.envI, spawn };
 }

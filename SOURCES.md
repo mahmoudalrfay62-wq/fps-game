@@ -98,3 +98,21 @@ OpenGameArt (https://opengameart.org/content/low-poly-fps-rifle-and-hands), file
 (https://creativecommons.org/publicdomain/zero/1.0/). The GLB is used unmodified. It is
 currently loaded by the build but parked off with the `FP_HANDS` flag in `src/main.js`
 (the model reads as a mitten at viewmodel size), so nothing of it is drawn on screen.
+
+## Sketchfab models (CC BY 4.0 unless noted)
+
+All five were downloaded from Sketchfab on the account's own signed-in session, converted to GLB,
+and re-compressed for download size (textures resized to 256–512px WebP, meshopt quantization).
+No geometry was repainted or invented; Desert City had its own sky dome, background mountains,
+placeholder mannequins and fake collider shell removed by node name before it was used as a map.
+
+| Asset | File | Author | Licence | Source |
+| --- | --- | --- | --- | --- |
+| Desert City | `models/map-desert.glb` | LÉONARDO S2 (mikeyxpc) | CC BY 4.0 | https://sketchfab.com/3d-models/desert-city-765ade489c3f4636924307b133994d37 |
+| Tokyo Scene [Gameready] | `models/map-tokyo.glb` | abhayexe | Sketchfab Free Standard | https://sketchfab.com/3d-models/tokyo-scene-gameready-69f46107fc754935b12042625d80f43e |
+| Leopard 2A8 MBT | `models/tank-leopard.glb` | Jeyhun1985 | CC BY 4.0 | https://sketchfab.com/3d-models/leopard-2a8-mbt-88ce50a2de5540bab64645c10786d59d |
+| Weapons Pack Lowpoly Pro | `models/weapons-pack.glb` | 00amza | CC BY 4.0 | https://sketchfab.com/3d-models/weapons-pack-lowpoly-pro-094a428a5dc54bb1a7a06eabae6b7f87 |
+| CODMW2 - Custom Velikan (gmod) | `models/player-velikan.glb` | Someone (phamnguyenduyhieu9680) | CC BY 4.0 | https://sketchfab.com/3d-models/codmw2-custom-velikan-gmodgarrys-mod-26055dbe945549d5afdd4c421a73cc82 |
+
+The Tokyo Scene page lists the Sketchfab Free Standard licence, not CC BY: it is used inside this
+game only, and the GLB is not redistributed on its own.

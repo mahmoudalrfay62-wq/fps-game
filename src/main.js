@@ -23,14 +23,14 @@ const CFG = {
 // near/far/minMul: damage falls off between near and far metres, down to minMul of the base.
 // auto:false means one shot per press. zoom: scope field of view when aiming.
 const WEAPONS = [
-  { id:'mpx',    name:'MPX',  hands:true, glb:'mpx',       len:0.47, pos:[0.175,-0.215,-0.54], dmg:24, rpm:750, mag:30, reserve:150, reload:2.05, kick:1.00, spread:0.0042, recoil:0.9,
+  { id:'mpx',    name:'MPX',  hands:true, glb:'mpx',       len:0.47, pos:[0.180,-0.225,-0.60], rot:[0, -Math.PI/2, 0], vs:0.74, dmg:24, rpm:750, mag:30, reserve:150, reload:2.05, kick:1.00, spread:0.0042, recoil:0.9,
     near:16, far:48, minMul:0.45, headMul:2.2, auto:true,  zoom:30, sfx:'smg' },
-  { id:'p320',   name:'P320', glb:'p320',      len:0.30, pos:[0.170,-0.215,-0.46], dmg:32, rpm:430, mag:17, reserve:102, reload:1.55, kick:1.15, spread:0.0060, recoil:1.1, vs:0.62,
+  { id:'p320',   name:'P320', glb:'p320',      len:0.30, pos:[0.170,-0.215,-0.46], rot:[0, -Math.PI/2, 0], dmg:32, rpm:430, mag:17, reserve:102, reload:1.55, kick:1.15, spread:0.0060, recoil:1.1, vs:0.62,
     near:12, far:40, minMul:0.50, headMul:2.6, auto:false, zoom:32, sfx:'pistol' },
-  { id:'prec',   name:'M4',   hands:true, glb:'precision', len:0.62, pos:[0.168,-0.190,-0.52], dmg:34, rpm:520, mag:20, reserve:120, reload:2.35, kick:1.25, spread:0.0035, recoil:1.2, vs:1.55,
+  { id:'prec',   name:'M4',   hands:true, glb:'precision', len:0.62, pos:[0.168,-0.190,-0.52], rot:[0, -Math.PI/2, 0], vs:0.72, dmg:34, rpm:520, mag:20, reserve:120, reload:2.35, kick:1.25, spread:0.0035, recoil:1.2,
     near:35, far:95, minMul:0.55, headMul:2.4, auto:true,  zoom:26, sfx:'rifle' },
   // the sniper: one shot kills on a body hit, slow bolt, tiny spread, deep zoom
-  { id:'sniper', name:'AWM',  glb:'sniper',    len:0.60, pos:[0.165,-0.135,-0.52], rot:[0, -Math.PI/2, 0], dmg:135, rpm:46, mag:5, reserve:25, reload:3.10, kick:2.30, spread:0.0020, recoil:2.6, vs:1.0,
+  { id:'sniper', name:'AWM',  glb:'sniper',    len:0.60, pos:[0.165,-0.135,-0.52], rot:[0, -Math.PI/2, 0], vs:1.15, dmg:135, rpm:46, mag:5, reserve:25, reload:3.10, kick:2.30, spread:0.0020, recoil:2.6,
     near:300, far:300, minMul:1.0, headMul:3.0, auto:false, zoom:13, sfx:'sniper' },
 ];
 const STANCE = {
@@ -123,6 +123,7 @@ async function boot() {
   console.log('boot: match ok');
   wireUI();
   wireTouch();
+  initCharPreview();
   console.log('boot: ui ok');
   state.phase = 'menu';
   $('loader').style.opacity = '0';
@@ -149,133 +150,6 @@ async function boot() {
   layout();
   requestAnimationFrame(loop);
 
-  // --- headless / screenshot hooks (no effect for normal play)
-  window.__game = { state, get player(){return player}, camera, scene, bots, renderer, startMatch, setPos,
-    fire: (ms = 260) => { mouseDown = true; setTimeout(() => { mouseDown = false; }, ms); },
-    end: w => endMatch(w),
-    war: () => startMatch('solo', false, 'war'),
-    map: (id) => startMatch('solo', false, id),
-    maps: () => MAPS.map(m => m.id),
-    modelTris: () => {
-      const out = {};
-      for (const [k, g] of Object.entries(assets.gltf || {})) {
-        if (!g || !g.scene) continue;
-        let t = 0;
-        g.scene.traverse(o => { if (o.isMesh && o.geometry) { const ge = o.geometry; t += (ge.index ? ge.index.count : ge.attributes.position.count) / 3; } });
-        out[k] = Math.round(t);
-      }
-      return out;
-    },
-    tris: () => {
-      let t = 0, meshes = 0;
-      const walk = o => { if (o.isMesh && o.geometry) { const g = o.geometry; const n = g.index ? g.index.count : (g.attributes.position ? g.attributes.position.count : 0); t += n / 3; meshes++; } for (const c of o.children) walk(c); };
-      if (worldGroup) walk(worldGroup);
-      return { tris: Math.round(t), meshes };
-    },
-    peers: () => [...remotes.values()].map(r => ({ name: r.name, isTank: !!r.isTank, alive: r.alive, pos: [+r.pos.x.toFixed(1), +r.pos.z.toFixed(1)] })),
-    boomRecv: () => state.boomRecv || 0,
-    remoteHook: () => { try { const f = war && war.hooks && war.hooks.remoteTanks; if (!f) return 'nohook'; const arr = f(); return { n: arr.length, hasTank: !!(arr[0] && arr[0].pos), pos: arr[0] && arr[0].pos ? [+arr[0].pos.x.toFixed(1), +arr[0].pos.z.toFixed(1)] : null, half: arr[0] && arr[0].halfLen }; } catch (e) { return 'err:' + e.message; } },
-    netCounts: () => ({ boomSent: state.boomSent || 0, boomRecv: state.boomRecv || 0, hitSent: state.hitSent || 0, hitRecv: state.hitRecv || 0, explosions: state.explosions || 0, at: state.lastBoomAt, peers: remotes.size }),
-    netReady: () => !!(net && net.me),
-    worldInfo: () => ({ map: state.map, statics: colliders.length, groupKids: worldGroup ? worldGroup.children.length : 0, pos: player ? [+player.pos.x.toFixed(1), +player.pos.z.toFixed(1)] : null, yaw: player ? +player.yaw.toFixed(2) : null, spawn: world && world.spawn }),
-    tank: () => playerTank,
-    warState: () => war && { tanks: war.tanks.length, enemies: war.enemies.filter(t => t.alive).length, shells: war.shells.length, armour: playerTank && Math.round(playerTank.armour) },
-    rigRef: () => weaponRig,
-    fpModel: (ry, rx, rz, k, x, y, z) => {
-      const h = weaponRig && weaponRig.userData.holders ? weaponRig.userData.holders[state.weapon] : null;
-      if (!h || !h.children[0]) return null;
-      const g = h.children[0];
-      if (ry !== undefined && ry !== null) g.rotation.y = ry;
-      if (rx !== undefined && rx !== null) g.rotation.x = rx;
-      if (rz !== undefined && rz !== null) g.rotation.z = rz;
-      if (k) g.scale.setScalar(k);
-      if (x !== undefined && x !== null) g.position.set(x, y, z);
-      return { rot: [g.rotation.x, g.rotation.y, g.rotation.z].map(v => +v.toFixed(2)), scale: +g.scale.x.toFixed(3), pos: g.position.toArray().map(v => +v.toFixed(3)) };
-    },
-    fpGun: (x, y, z, rx, ry, rz, sc) => {
-      const h = weaponRig && weaponRig.userData.holders ? weaponRig.userData.holders[state.weapon] : null;
-      if (!h) return null;
-      if (x !== undefined && x !== null) h.position.set(x, y, z);
-      if (rx !== undefined && rx !== null) h.rotation.set(rx, ry, rz);
-      if (sc) h.scale.setScalar(sc);
-      h.updateMatrixWorld(true);
-      return { pos: h.position.toArray().map(v => +v.toFixed(3)), rot: [h.rotation.x, h.rotation.y, h.rotation.z].map(v => +v.toFixed(2)), scale: +h.scale.x.toFixed(3) };
-    },
-    fp: (on) => { if (fpArms) fpArms.visible = on !== false; return !!fpArms; },
-    fpTune: (s, x, y, z, ry, near) => { if (!fpArms) return null; if (s) fpArms.scale.setScalar(s); if (x !== undefined) fpArms.position.set(x, y, z); if (ry !== undefined) fpArms.rotation.y = ry; if (near) { weaponCam.near = near; weaponCam.updateProjectionMatrix(); } fpArms.updateMatrixWorld(true); return { pos: fpArms.position.toArray().map(v => +v.toFixed(3)), scale: +fpArms.scale.x.toFixed(3), handR: fpHandR ? fpHandR.getWorldPosition(new THREE.Vector3()).toArray().map(v => +v.toFixed(3)) : null }; },
-    fpInfo: () => ({ exists: !!fpArms, handR: fpHandR ? fpHandR.getWorldPosition(new THREE.Vector3()).toArray().map(v => +v.toFixed(3)) : null, handL: fpHandL ? fpHandL.getWorldPosition(new THREE.Vector3()).toArray().map(v => +v.toFixed(3)) : null, pos: fpArms ? fpArms.position.toArray().map(v => +v.toFixed(3)) : null }),
-    boom: () => fireTank(),
-    side: () => mySide(),
-    tp: (x, z, yaw) => { if (!playerTank) return null; playerTank.place(x, z, yaw === undefined ? playerTank.yaw : yaw); playerTank.sync(); return [+playerTank.pos.x.toFixed(1), +playerTank.pos.z.toFixed(1)]; },
-    unfreeze: () => { state.freeze = false; },
-    tankBox: () => {
-      const t = playerTank; if (!t) return null;
-      const b = new THREE.Box3().setFromObject(t.root);
-      const sz = b.getSize(new THREE.Vector3());
-      const ms = [];
-      t.root.traverse(n => { if (n.isMesh) { const g = new THREE.Box3().setFromObject(n); const s2 = g.getSize(new THREE.Vector3()); ms.push([n.name, !!n.isSkinnedMesh, +s2.x.toFixed(2), +s2.y.toFixed(2), +s2.z.toFixed(2), n.visible]); } });
-      return { groupPos: t.group.position.toArray().map(v => +v.toFixed(2)), size: [+sz.x.toFixed(2), +sz.y.toFixed(2), +sz.z.toFixed(2)], min: b.min.toArray().map(v => +v.toFixed(2)), max: b.max.toArray().map(v => +v.toFixed(2)), meshes: ms.slice(0, 10), rootScale: +t.root.scale.x.toFixed(4), rootPos: t.root.position.toArray().map(v => +v.toFixed(2)) };
-    },
-    tankCam: (dist = 16, up = 7, idx = -1) => {
-      const t = idx >= 0 && war ? war.enemies[idx] : playerTank; if (!t) return null;
-      camera.position.set(t.pos.x - Math.sin(t.yaw) * dist, t.pos.y + up, t.pos.z - Math.cos(t.yaw) * dist);
-      camera.lookAt(t.pos.x, t.pos.y + 1.6, t.pos.z);
-      camera.fov = 45; camera.updateProjectionMatrix();
-      state.freeze = true;
-      renderer.render(scene, camera);
-      return { pos: [t.pos.x, t.pos.z], armour: t.armour, enemies: war.enemies.map(e => ({ x: +e.pos.x.toFixed(1), z: +e.pos.z.toFixed(1), alive: e.alive, hp: e.armour })) };
-    },
-    drive: (thr, steer, n = 30) => { for (let i = 0; i < n; i++) { if (playerTank) playerTank.drive(1 / 60, thr, steer); } },
-    hurt: d => onPlayerHit(d),
-    reload: () => reload(),
-    stance: s => setStance(s),
-    weapon: i => switchWeapon(i),
-    weapons: () => WEAPONS.map((w, i) => ({ id: w.id, name: w.name, equipped: i === state.weapon, mag: i === state.weapon ? state.ammo : (state.mags ? state.mags[i].mag : w.mag) })),
-    flash: () => { muzzle.material.opacity = 1; weaponRig.userData.flashLight.intensity = 9; },
-    holdFlash: true,
-    tick: (n = 1, dt = 1 / 60) => { for (let i = 0; i < n; i++) simulate(dt); return state.frames; },
-    draw: () => { renderer.autoClear = true; renderer.render(scene, camera); renderer.autoClear = false; renderer.clearDepth(); renderer.render(weaponScene, weaponCam); renderer.autoClear = true; },
-    host: () => hostRoom(),
-    lanHost: () => lanHost(),
-    lanJoin: () => lanJoin(),
-    lanGo: () => lanGo(),
-    lanCode: () => ($('lanCode') ? $('lanCode').value : ''),
-    lanSet: c => { const e = $('lanCode'); if (e) e.value = c; },
-    lanStat: () => ($('lanStat') ? $('lanStat').textContent : ''),
-    lanObj: () => lan,
-    netObj: () => net,
-    feed: t => feed(t),
-    join: c => joinRoom(c),
-    get net() { return net; },
-    remotes: () => remotes.size,
-    info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, frames: state.frames }),
-    quality: { low: LOW, pixelRatio: renderer.getPixelRatio(), bots: bots.list.length },
-    rig: () => ({ holders: weaponRig.userData.holders }),
-    rigBase: (k, v) => { const h = weaponRig.userData.holders[k]; if (!h) return;
-      h.position.set(0.17, -0.21, v.z);
-      weaponRig.userData.base.set(0.17, -0.21, v.z);
-      weaponRig.userData.baseRot.copy(h.rotation);
-      const sc = h.children[0]; if (sc && v.vs) { /* scale handled in build */ } },
-    sceneInfo: () => { renderer.autoClear = true; renderer.render(scene, camera); return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles }; },
-    view: () => ({ w: renderer.domElement.clientWidth, h: renderer.domElement.clientHeight, rot: document.documentElement.classList.contains('rot'), iw: innerWidth, ih: innerHeight }),
-    touch: { move: tMove, look: tLook },
-    camPose: () => ({ x: camera.position.x, y: camera.position.y, z: camera.position.z,
-      rx: camera.rotation.x, ry: camera.rotation.y, rz: camera.rotation.z, fov: camera.fov }),
-    weaponPose: () => { const h = weaponRig.userData.holder;
-      return { x: h.position.x, y: h.position.y, z: h.position.z, rx: h.rotation.x, ry: h.rotation.y, rz: h.rotation.z }; },
-    dbg: () => ({ mouseDown, phase: state.phase, reloading: state.reloading, ammo: state.ammo, alive: state.alive, lastShot }),
-    mic: () => toggleMic(),
-    micState: () => ({ live: micLive, sender: !!(lan && lan.audioSender), track: !!(lan && lan.micTrack),
-      remote: !!(lan && lan.remoteStream),
-      remoteTracks: lan && lan.remoteStream ? lan.remoteStream.getAudioTracks().map(t => ({ enabled: t.enabled, muted: t.muted, state: t.readyState })) : [] }),
-    micUI: () => ({ wrap: !$('micWrap').classList.contains('hidden'), text: $('micStat').textContent, cls: $('btnMic').className }),
-    audioEl: () => { const a = $('peerAudio'); return a ? { has: !!a.srcObject, paused: a.paused, muted: a.muted, vol: a.volume } : null; },
-    exit: () => exitToMenu(),
-    setWeapon: i => switchWeapon(i),
-    hands: (s, px, py, pz, rx, ry, rz) => setHands(s, px, py, pz, rx, ry, rz),
-    fitHands: (gripZ = 0.10, guardZ = -0.20) => fitHands(gripZ, guardZ),
-    handsInfo: () => { const g = weaponRig && weaponRig.userData.hands; if (!g) return null;
-      const b = new THREE.Box3().setFromObject(g); return { pos: g.position.toArray(), rot: [g.rotation.x, g.rotation.y, g.rotation.z], s: g.scale.x, min: b.min.toArray(), max: b.max.toArray() }; } };
   const q = new URLSearchParams(location.search);
   if (q.has('auto')) {
     startMatch('solo', true);
@@ -357,6 +231,56 @@ function openSettings() {
 function closeSettings() { $('settings').classList.add('hidden'); }
 
 /** out of the match and back to the menu — the way out he was missing */
+// ------------------------------------------------------------------ character preview
+// The player is first person, so his own body is never on screen while he plays. The menu
+// shows it instead: the downloaded Velikan model on its own small canvas, slowly turning.
+let pvState = null;
+function initCharPreview() {
+  const cv = document.getElementById('charPreview');
+  const src = assets.gltf.hero;
+  if (!cv || !src || pvState) return;
+  let r;
+  try { r = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true }); } catch (e) { return; }
+  r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  r.outputColorSpace = THREE.SRGBColorSpace;
+  r.toneMapping = THREE.ACESFilmicToneMapping;
+  r.toneMappingExposure = 1.15;
+  const sc = new THREE.Scene();
+  sc.add(new THREE.HemisphereLight(0xcfdcf0, 0x1b1f26, 1.05));
+  const key = new THREE.DirectionalLight(0xfff2df, 1.9); key.position.set(1.6, 3.2, 2.4); sc.add(key);
+  const rim = new THREE.DirectionalLight(0x6f9fe0, 1.15); rim.position.set(-2.4, 1.8, -2.0); sc.add(rim);
+  const model = skelClone(src.scene);
+  model.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = false; o.receiveShadow = false; } });
+  model.updateMatrixWorld(true);
+  const b = new THREE.Box3().setFromObject(model);
+  const sz = b.getSize(new THREE.Vector3());
+  model.scale.setScalar(1.85 / Math.max(sz.y, 0.001));
+  const b2 = new THREE.Box3().setFromObject(model);
+  model.position.set(-(b2.min.x + b2.max.x) / 2, -b2.min.y, -(b2.min.z + b2.max.z) / 2);
+  const pivot = new THREE.Group();
+  pivot.add(model);
+  sc.add(pivot);
+  const cam = new THREE.PerspectiveCamera(30, 1, 0.1, 40);
+  cam.position.set(0, 1.35, 4.6); cam.lookAt(0, 0.92, 0);
+  pvState = { r, sc, cam, pivot };
+  const fit = () => {
+    const w = cv.clientWidth || 132, h = cv.clientHeight || 330;
+    r.setSize(w, h, false);
+    cam.aspect = w / h; cam.updateProjectionMatrix();
+  };
+  fit();
+  window.addEventListener('resize', fit);
+  const loop = () => {
+    if (!pvState) return;
+    requestAnimationFrame(loop);
+    const menu = document.getElementById('menu');
+    if (!menu || menu.classList.contains('hidden')) return;
+    pivot.rotation.y += 0.008;
+    r.render(sc, cam);
+  };
+  requestAnimationFrame(loop);
+}
+
 function exitToMenu() {
   closeSettings();
   showMic(false);
@@ -719,10 +643,24 @@ function buildWeapon() {
   // one holder per weapon; only the equipped one is visible
   const holders = [];
   const fpSrc = assets.gltf.fpRifle;      // CC0 viewmodel: a rifle with both hands already gripping it
+  // the downloaded low-poly weapons pack carries 30 guns as separate nodes; each slot picks
+  // the closest one instead of shipping a separate glb per weapon
+  const PACK = { mpx: 'ThirdPersonMiniUzi', p320: 'ThirdPersonG18', prec: 'ThirdPersonM4A1', sniper: 'ThirdPersonAWP' };
+  const packGun = (id) => {
+    const pack = assets.gltf.weaponsPack;
+    if (!pack || !PACK[id]) return null;
+    let found = null;
+    pack.scene.traverse(n => { if (!found && n.name === PACK[id]) found = n; });
+    if (!found) return null;
+    const g = new THREE.Group();
+    g.add(found.clone(true));
+    return g;
+  };
   WEAPONS.forEach((w, i) => {
     const src = (w.hands && FP_HANDS && fpSrc) ? fpSrc : assets.gltf[w.glb];
-    if (!src) { holders.push(null); return; }
-    const gun = skelClone(src.scene);
+    const fromPack = packGun(w.id);
+    if (!fromPack && !src) { holders.push(null); return; }
+    const gun = fromPack || skelClone(src.scene);
     gun.traverse(n => { if (n.isMesh) { n.castShadow = false; n.receiveShadow = false; n.renderOrder = 10; n.material = n.material.clone(); n.material.depthTest = true;
       // the CC0 viewmodel ships as raw metal: with no environment map it renders black in game
       if (w.hands && FP_HANDS && n.material.metalness !== undefined) { n.material.metalness = Math.min(n.material.metalness, 0.25); n.material.roughness = Math.max(n.material.roughness || 0.5, 0.55); n.material.needsUpdate = true; } } });
@@ -756,7 +694,6 @@ function buildWeapon() {
     holders.push(holder);
   });
   weaponRig.userData.holders = holders;
-  window.__weaponHolders = holders; window.__THREE = THREE; window.__weaponRig = weaponRig;
 
   // muzzle flash sprite from the Kenney particle pack
   const flashTex = new THREE.TextureLoader().load('./assets/ui/particles/flare_01.png');
@@ -1921,11 +1858,9 @@ function updateWeapon(dt) {
   const sc = $('scope');
   if (sc) sc.classList.toggle('on', aimHeld && aa > 0.55 && state.phase === 'play');
   weaponRig.userData.flashLight.intensity *= 0.72;
-  if (!window.__holdFlash) {
-    muzzle.material.opacity *= 0.55;
-    const f2 = ud.flash2;
-    if (f2) { f2.material.opacity *= 0.45; f2.position.copy(muzzle.position); }
-  }
+  muzzle.material.opacity *= 0.55;
+  const f2 = ud.flash2;
+  if (f2) { f2.material.opacity *= 0.45; f2.position.copy(muzzle.position); }
   if (muzzle.material.opacity < 0.02) muzzle.material.opacity = 0;
 
   const ch = $('crosshair');
@@ -1991,10 +1926,18 @@ function loop() {
 // ------------------------------------------------------------------ online
 function makeRemoteAvatar(name) {
   if (state.mode === 'war') return makeRemoteTank(name);
-  const src = assets.gltf.swat;
+  const src = assets.gltf.hero || assets.gltf.swat;   // his own model: the other player sees Velikan
   if (!src) return null;
   const g = skelClone(src.scene);
   g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; } });
+  g.updateMatrixWorld(true);
+  const bb = new THREE.Box3().setFromObject(g);
+  const bs = bb.getSize(new THREE.Vector3());
+  if (bs.y > 0.001) {
+    g.scale.setScalar(1.85 / bs.y);
+    const bb2 = new THREE.Box3().setFromObject(g);
+    g.position.y = -bb2.min.y;
+  }
   const mixer = new THREE.AnimationMixer(g);
   const clip = src.animations.find(c => /idle_gun|idle/i.test(c.name));
   const act = clip ? mixer.clipAction(clip) : null;
