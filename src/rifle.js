@@ -113,31 +113,71 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
     rGeo.attributes.position.needsUpdate = true;
   };
 
-  // Droplets on the weapon. The street is under rain, so the gun is too: specks that land on
-  // the body and blink out, scattered over the space the rifle actually occupies.
-  const ND = 34;
-  const dpos = new Float32Array(ND * 3), dlife = new Float32Array(ND);
-  const scatterDrop = i => {
-    dpos[i * 3] = 0.12 + Math.random() * 0.36;
-    dpos[i * 3 + 1] = -0.34 + Math.random() * 0.30;
-    dpos[i * 3 + 2] = -0.52 - Math.random() * 0.72;
-    dlife[i] = 0.06 + Math.random() * 0.16;
-  };
-  for (let i = 0; i < ND; i++) scatterDrop(i);
-  const dgeo = new THREE.BufferGeometry();
-  dgeo.setAttribute('position', new THREE.BufferAttribute(dpos, 3));
-  const drops = new THREE.Points(dgeo, new THREE.PointsMaterial({
-    color: 0xdcecff, size: 0.014, sizeAttenuation: true, transparent: true, opacity: 0.85,
-    depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
-  }));
-  drops.frustumCulled = false; drops.renderOrder = 11;
-  rig.add(drops);
-  const stepDrops = dt => {
-    for (let i = 0; i < ND; i++) {
-      dlife[i] -= dt;
-      if (dlife[i] <= 0) scatterDrop(i);
+  // Wet metal. The street is under rain, so the gun is wet: a drop lands, the metal catches the
+  // light where it sits, and it dries off. These are small metal beads sitting on the rifle's own
+  // surface, lit by the studio environment, so what shows is a specular glint on metal and not a
+  // particle. Nothing here is a point sprite: the old droplets read as squares, which is exactly
+  // what the user called out.
+  const rifleMeshes = [];
+  g.traverse(n => {
+    if (!n.isMesh || !n.material) return;
+    if (/sleeve|glove/i.test(n.material.name || '')) return;
+    rifleMeshes.push(n);
+  });
+  const NB = 14;
+  const beadGeo = new THREE.SphereGeometry(1, 8, 6);
+  const beads = [], beadState = [];
+  for (let i = 0; i < NB; i++) {
+    const m = new THREE.Mesh(beadGeo, new THREE.MeshStandardMaterial({
+      color: 0xffffff, metalness: 1.0, roughness: 0.05, envMapIntensity: 3.0,
+      transparent: true, opacity: 0, depthWrite: false, fog: false,
+    }));
+    m.renderOrder = 11; m.frustumCulled = false; m.visible = false;
+    vm.add(m);
+    beads.push(m);
+    beadState.push({ life: 0, age: 0, max: 1, delay: Math.random() * 1.2 });
+  }
+  // A bead goes on the near face of the gun: a random vertex of a random rifle mesh, kept only
+  // when it is closer to the eye than that mesh's own centre, so it lands on the surface the
+  // player can see instead of on the far side of the receiver.
+  const cam = rig.parent || null;
+  const _c = new THREE.Vector3(), _v = new THREE.Vector3(), _m = new THREE.Vector3();
+  const placeBead = i => {
+    const m = beads[i];
+    if (!rifleMeshes.length || !cam) return false;
+    for (let tries = 0; tries < 12; tries++) {
+      const mesh = rifleMeshes[(Math.random() * rifleMeshes.length) | 0];
+      const attr = mesh.geometry && mesh.geometry.attributes && mesh.geometry.attributes.position;
+      if (!attr || !attr.count) continue;
+      const k = (Math.random() * attr.count) | 0;
+      _v.fromBufferAttribute(attr, k).applyMatrix4(mesh.matrixWorld);
+      _c.setFromMatrixPosition(mesh.matrixWorld);
+      if (_v.distanceTo(cam.position) >= _c.distanceTo(cam.position)) continue;
+      m.position.copy(vm.worldToLocal(_v.clone()));
+      m.scale.setScalar(0.10 + Math.random() * 0.10);   // the rifle is scaled 0.040: a 4-8 mm bead
+      m.rotation.set(Math.random() * 6.28, Math.random() * 6.28, 0);
+      return true;
     }
-    dgeo.attributes.position.needsUpdate = true;
+    return false;
+  };
+  const stepDrops = dt => {
+    for (let i = 0; i < NB; i++) {
+      const s = beadState[i], m = beads[i];
+      if (s.life <= 0) {
+        s.delay -= dt;
+        if (s.delay > 0) { m.visible = false; continue; }
+        if (!placeBead(i)) { s.delay = 0.25; m.visible = false; continue; }
+        s.max = 0.55 + Math.random() * 0.95;
+        s.life = s.max; s.age = 0; m.visible = true;
+      }
+      s.life -= dt; s.age += dt;
+      const rise = Math.min(1, s.age / 0.05);          // the bead forms as the drop spreads
+      const dry = Math.min(1, Math.max(0, s.life / 0.3));
+      m.material.opacity = 0.95 * rise * dry;
+      const k = 0.82 + 0.18 * dry;                      // and shrinks a little as it dries
+      m.scale.setScalar((0.10 + 0.10 * ((i * 37) % 10) / 10) * k);
+      if (s.life <= 0) { m.visible = false; s.delay = Math.random() * 1.1; }
+    }
   };
 
   // The delivered sleeve and glove draw exactly as they shipped: they are the arm of the asset
@@ -156,14 +196,10 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
     n.material.needsUpdate = true;
   });
 
-  // The arms are part of the delivered rig: the sleeve mesh carries both forearms and the
-  // glove mesh both hands. They ship visible, so the weapon is held by an arm and not a
-  // floating hand. Nothing here changes their geometry, their materials or their scale.
-  // The sleeve is cut with one plane square across the lens: what shows is the forearm from
-  // the wrist back to the elbow, and the upper arm behind the elbow never enters the frame.
-  // The support arm enters from the lower left, the way a two-handed hold reads on screen.
-  // The arm is swung about the shoulder-to-wrist axis: the wrist sits on that axis, so it stays
-  // exactly on the handguard while the elbow travels out to the left. No geometry is touched.
+  // No forearm. The user was shown the clipped forearm and rejected it: what shows at the wrist
+  // is the cuff of the glove only. The sleeve mesh carries both forearms and both upper arms, so
+  // the whole mesh is hidden and nothing of the arm above the cuff is drawn. No clipping plane is
+  // used any more, so there is no cut face to look at.
   let uaL = null, laL = null, hdL = null;
   g.traverse(n => {
     const nm = n.name || '';
@@ -171,38 +207,20 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
     else if (/lowerarm_L/i.test(nm)) laL = n;
     else if (/hand_L/i.test(nm) && !/hand_IK/i.test(nm)) hdL = n;
   });
-  const q0L = uaL ? uaL.quaternion.clone() : null;
-  const swingArm = deg => {
-    if (!uaL || !hdL) return null;
-    uaL.quaternion.copy(q0L);            // every swing is measured from the shipped pose
-    g.updateMatrixWorld(true);
-    const S = new THREE.Vector3().setFromMatrixPosition(uaL.matrixWorld);
-    const W = new THREE.Vector3().setFromMatrixPosition(hdL.matrixWorld);
-    const axis = new THREE.Vector3().subVectors(W, S).normalize();
-    const q = new THREE.Quaternion().setFromAxisAngle(axis, deg * Math.PI / 180);
-    const wq = new THREE.Quaternion(); uaL.getWorldQuaternion(wq);
-    const nw = q.clone().multiply(wq);
-    const pw = new THREE.Quaternion(); uaL.parent.getWorldQuaternion(pw);
-    uaL.quaternion.copy(pw.invert().multiply(nw));
-    g.updateMatrixWorld(true);
-    return { elbow: new THREE.Vector3().setFromMatrixPosition(laL.matrixWorld).toArray().map(v => +v.toFixed(3)), wrist: new THREE.Vector3().setFromMatrixPosition(hdL.matrixWorld).toArray().map(v => +v.toFixed(3)) };
-  };
-  let armDeg = 45;
-  swingArm(armDeg);
-
-  const armClip = new THREE.Plane(new THREE.Vector3(0, 0, -1), -0.55);
   g.traverse(n => {
     if (!n.isMesh || !n.material) return;
     if (!/sleeve/i.test(n.material.name || '')) return;
-    n.material.clippingPlanes = [armClip];
-    n.material.clipShadows = false;
+    n.visible = false;
+    n.material.clippingPlanes = null;
     n.material.needsUpdate = true;
   });
+  const swingArm = deg => { armDeg = deg; return null; };   // kept so the debug hook still answers
+  let armDeg = 0;
 
   if (false) {  // tune hooks disabled for shipping
     window.__vm = vm; window.__BB = THREE.Box3; window.__T = THREE;
-    window.__armclip = z => { armClip.constant = z; return z; };
-    window.__armSwing = deg => { armDeg = deg; return swingArm(deg); };
+    window.__armclip = z => z;
+    window.__armSwing = deg => swingArm(deg);
     window.__armInfo = () => { try {
       if (!uaL || !laL || !hdL) return { error: 'bones', names: (() => { const a = []; g.traverse(n => { if (/arm|hand/i.test(n.name || '')) a.push(n.name); }); return a.slice(0, 12); })() };
       g.updateMatrixWorld(true);

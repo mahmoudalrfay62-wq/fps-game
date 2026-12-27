@@ -743,9 +743,11 @@ const FP_HANDS = false;
 // back and down so the forearm does not eat half the screen. No roll on the rig.
 function placeRifleForward(vm) {
   if (vm.parent) vm.parent.rotation.z = 0;
-  vm.rotation.set(0, Math.PI + 0.06, 0);   // barrel away from the eye, square down the view
-  vm.position.set(-0.06, -0.10, -0.68);    // centred in the frame: the body stands under the
-                                           // crosshair, forearms from both bottom corners
+  // The barrel was measured hanging 19 deg below the eye line, which is what read as aiming at
+  // the floor. Pitching the rig up 0.26 rad (14.9 deg of barrel elevation) puts the barrel line
+  // through the crosshair while the body stays where the user drew it.
+  vm.rotation.set(0.26, Math.PI + 0.06, 0); // barrel away from the eye, level with the view
+  vm.position.set(-0.06, 0.02, -0.68);      // centred in the frame, body under the crosshair
   vm.userData.home = { p: vm.position.clone(), r: vm.rotation.clone() };
 }
 
