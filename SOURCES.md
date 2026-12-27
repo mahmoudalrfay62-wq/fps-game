@@ -89,3 +89,12 @@ The five on-screen button icons under `ui/btn/` come from game-icons.net and are
 CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/). Authors: Lorc (heavy-bullets),
 Delapouite (crosshair, reload-gun-barrel, kneeling, gun-stock). Each file is used unmodified
 except for the removal of the icon's background rectangle.
+
+## First-person viewmodel (hands + rifle)
+
+`assets/models/fp-rifle.glb` is "Low Poly FPS Rifle and Hands" by Robin Lamb, downloaded from
+OpenGameArt (https://opengameart.org/content/low-poly-fps-rifle-and-hands), file
+`https://opengameart.org/sites/default/files/rifle_0.zip`, licence CC0 1.0
+(https://creativecommons.org/publicdomain/zero/1.0/). The GLB is used unmodified. It is
+currently loaded by the build but parked off with the `FP_HANDS` flag in `src/main.js`
+(the model reads as a mitten at viewmodel size), so nothing of it is drawn on screen.

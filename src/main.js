@@ -23,11 +23,11 @@ const CFG = {
 // near/far/minMul: damage falls off between near and far metres, down to minMul of the base.
 // auto:false means one shot per press. zoom: scope field of view when aiming.
 const WEAPONS = [
-  { id:'mpx',    name:'MPX',  glb:'mpx',       len:0.47, pos:[0.175,-0.215,-0.54], dmg:24, rpm:750, mag:30, reserve:150, reload:2.05, kick:1.00, spread:0.0042, recoil:0.9,
+  { id:'mpx',    name:'MPX',  hands:true, glb:'mpx',       len:0.47, pos:[0.175,-0.215,-0.54], dmg:24, rpm:750, mag:30, reserve:150, reload:2.05, kick:1.00, spread:0.0042, recoil:0.9,
     near:16, far:48, minMul:0.45, headMul:2.2, auto:true,  zoom:30, sfx:'smg' },
   { id:'p320',   name:'P320', glb:'p320',      len:0.30, pos:[0.170,-0.215,-0.46], dmg:32, rpm:430, mag:17, reserve:102, reload:1.55, kick:1.15, spread:0.0060, recoil:1.1, vs:0.62,
     near:12, far:40, minMul:0.50, headMul:2.6, auto:false, zoom:32, sfx:'pistol' },
-  { id:'prec',   name:'M4',   glb:'precision', len:0.62, pos:[0.168,-0.190,-0.52], dmg:34, rpm:520, mag:20, reserve:120, reload:2.35, kick:1.25, spread:0.0035, recoil:1.2, vs:1.55,
+  { id:'prec',   name:'M4',   hands:true, glb:'precision', len:0.62, pos:[0.168,-0.190,-0.52], dmg:34, rpm:520, mag:20, reserve:120, reload:2.35, kick:1.25, spread:0.0035, recoil:1.2, vs:1.55,
     near:35, far:95, minMul:0.55, headMul:2.4, auto:true,  zoom:26, sfx:'rifle' },
   // the sniper: one shot kills on a body hit, slow bolt, tiny spread, deep zoom
   { id:'sniper', name:'AWM',  glb:'sniper',    len:0.60, pos:[0.165,-0.135,-0.52], rot:[0, -Math.PI/2, 0], dmg:135, rpm:46, mag:5, reserve:25, reload:3.10, kick:2.30, spread:0.0020, recoil:2.6, vs:1.0,
@@ -180,6 +180,30 @@ async function boot() {
     worldInfo: () => ({ map: state.map, statics: colliders.length, groupKids: worldGroup ? worldGroup.children.length : 0, pos: player ? [+player.pos.x.toFixed(1), +player.pos.z.toFixed(1)] : null, yaw: player ? +player.yaw.toFixed(2) : null, spawn: world && world.spawn }),
     tank: () => playerTank,
     warState: () => war && { tanks: war.tanks.length, enemies: war.enemies.filter(t => t.alive).length, shells: war.shells.length, armour: playerTank && Math.round(playerTank.armour) },
+    rigRef: () => weaponRig,
+    fpModel: (ry, rx, rz, k, x, y, z) => {
+      const h = weaponRig && weaponRig.userData.holders ? weaponRig.userData.holders[state.weapon] : null;
+      if (!h || !h.children[0]) return null;
+      const g = h.children[0];
+      if (ry !== undefined && ry !== null) g.rotation.y = ry;
+      if (rx !== undefined && rx !== null) g.rotation.x = rx;
+      if (rz !== undefined && rz !== null) g.rotation.z = rz;
+      if (k) g.scale.setScalar(k);
+      if (x !== undefined && x !== null) g.position.set(x, y, z);
+      return { rot: [g.rotation.x, g.rotation.y, g.rotation.z].map(v => +v.toFixed(2)), scale: +g.scale.x.toFixed(3), pos: g.position.toArray().map(v => +v.toFixed(3)) };
+    },
+    fpGun: (x, y, z, rx, ry, rz, sc) => {
+      const h = weaponRig && weaponRig.userData.holders ? weaponRig.userData.holders[state.weapon] : null;
+      if (!h) return null;
+      if (x !== undefined && x !== null) h.position.set(x, y, z);
+      if (rx !== undefined && rx !== null) h.rotation.set(rx, ry, rz);
+      if (sc) h.scale.setScalar(sc);
+      h.updateMatrixWorld(true);
+      return { pos: h.position.toArray().map(v => +v.toFixed(3)), rot: [h.rotation.x, h.rotation.y, h.rotation.z].map(v => +v.toFixed(2)), scale: +h.scale.x.toFixed(3) };
+    },
+    fp: (on) => { if (fpArms) fpArms.visible = on !== false; return !!fpArms; },
+    fpTune: (s, x, y, z, ry, near) => { if (!fpArms) return null; if (s) fpArms.scale.setScalar(s); if (x !== undefined) fpArms.position.set(x, y, z); if (ry !== undefined) fpArms.rotation.y = ry; if (near) { weaponCam.near = near; weaponCam.updateProjectionMatrix(); } fpArms.updateMatrixWorld(true); return { pos: fpArms.position.toArray().map(v => +v.toFixed(3)), scale: +fpArms.scale.x.toFixed(3), handR: fpHandR ? fpHandR.getWorldPosition(new THREE.Vector3()).toArray().map(v => +v.toFixed(3)) : null }; },
+    fpInfo: () => ({ exists: !!fpArms, handR: fpHandR ? fpHandR.getWorldPosition(new THREE.Vector3()).toArray().map(v => +v.toFixed(3)) : null, handL: fpHandL ? fpHandL.getWorldPosition(new THREE.Vector3()).toArray().map(v => +v.toFixed(3)) : null, pos: fpArms ? fpArms.position.toArray().map(v => +v.toFixed(3)) : null }),
     boom: () => fireTank(),
     side: () => mySide(),
     tp: (x, z, yaw) => { if (!playerTank) return null; playerTank.place(x, z, yaw === undefined ? playerTank.yaw : yaw); playerTank.sync(); return [+playerTank.pos.x.toFixed(1), +playerTank.pos.z.toFixed(1)]; },
@@ -676,6 +700,9 @@ function gunModelForBot(id) {
   return g;
 }
 
+// viewmodel hands (Robin Lamb CC0 rifle+hands): parked OFF until it passes the look test
+const FP_HANDS = false;
+
 function buildWeapon() {
   weaponRig = new THREE.Group();
   weaponScene = new THREE.Scene();
@@ -691,23 +718,39 @@ function buildWeapon() {
 
   // one holder per weapon; only the equipped one is visible
   const holders = [];
+  const fpSrc = assets.gltf.fpRifle;      // CC0 viewmodel: a rifle with both hands already gripping it
   WEAPONS.forEach((w, i) => {
-    const src = assets.gltf[w.glb];
+    const src = (w.hands && FP_HANDS && fpSrc) ? fpSrc : assets.gltf[w.glb];
     if (!src) { holders.push(null); return; }
-    const gun = src.scene.clone(true);
-    gun.traverse(n => { if (n.isMesh) { n.castShadow = false; n.receiveShadow = false; n.renderOrder = 10; n.material = n.material.clone(); n.material.depthTest = true; } });
-    // normalise: centre the model and scale its longest axis to the weapon's length
-    const b = new THREE.Box3().setFromObject(gun);
-    const sz = b.getSize(new THREE.Vector3());
-    const k = (w.len * (w.vs || 1)) / Math.max(sz.x, sz.y, sz.z);
-    gun.scale.setScalar(k);
-    const c = new THREE.Box3().setFromObject(gun).getCenter(new THREE.Vector3());
-    gun.position.sub(c);
+    const gun = skelClone(src.scene);
+    gun.traverse(n => { if (n.isMesh) { n.castShadow = false; n.receiveShadow = false; n.renderOrder = 10; n.material = n.material.clone(); n.material.depthTest = true;
+      // the CC0 viewmodel ships as raw metal: with no environment map it renders black in game
+      if (w.hands && FP_HANDS && n.material.metalness !== undefined) { n.material.metalness = Math.min(n.material.metalness, 0.25); n.material.roughness = Math.max(n.material.roughness || 0.5, 0.55); n.material.needsUpdate = true; } } });
+    // measure the model before it is parented, so the numbers are the model's own
+    gun.updateMatrixWorld(true);
+    const b0 = new THREE.Box3().setFromObject(gun);
+    if (w.hands && FP_HANDS) {
+      // the viewmodel is authored barrel-first on -Z with the hands at the back, so it needs
+      // no turning: park it so the hands sit low-right and the muzzle runs away from the eye
+      // numbers from the projected-bbox fit: the model fills the lower right and runs off the
+      // bottom edge, muzzle away from the eye (see NOTES-tanks-maps.md)
+      gun.rotation.set(0, 0.55, 0);
+      gun.scale.setScalar(0.055);
+      gun.position.set(0.16, -0.04, 0.06);
+    } else {
+      // normalise: centre the model and scale its longest axis to the weapon's length
+      const sz = b0.getSize(new THREE.Vector3());
+      const k = (w.len * (w.vs || 1)) / Math.max(sz.x, sz.y, sz.z);
+      gun.scale.setScalar(k);
+      const c = b0.getCenter(new THREE.Vector3()).multiplyScalar(k);
+      gun.position.set(-c.x, -c.y, -c.z);
+    }
     const holder = new THREE.Group();
     holder.add(gun);
     holder.position.set(w.pos[0], w.pos[1], w.pos[2]);
     const r = w.rot || [0, 0, 0];
     holder.rotation.set(0.025 + r[0], -0.085 + r[1], 0.02 + r[2]);   // barrel toward -Z (models are authored barrel-first on -Z)
+    if (w.hands && FP_HANDS) holder.userData.fpHands = true;
     holder.visible = i === 0;
     weaponRig.add(holder);
     holders.push(holder);
@@ -744,7 +787,9 @@ function buildWeapon() {
 // rig, so the hands move, sway and kick with the gun instead of floating beside it.
 // the arms rig is posed on the weapon: the group transform puts the two hands at the
 // handguard and the grip, and the two upper-arm bones swing them forward and inward
-const HANDS_ENABLED = false;   // taken out of this build (main, 00:12): two cut-off forearms read worse than a bare rifle
+const HANDS_ENABLED = false;   // the bare-arm rig stays out; the viewmodel arms below are a different build
+const FP_ARMS = false;         // the SWAT character is not a viewmodel (its hands sit against the chest)
+let fpArms = null, fpMixer = null, fpHandR = null, fpHandL = null;
 const HANDS_POSE = { upper_armR: [-15, 0, -8], upper_armL: [-15, 0, -28] };
 
 function buildHands() {
@@ -778,6 +823,47 @@ function buildHands() {
 
 // Put the two hands exactly on the weapon: the right hand on the grip, the left on the
 // handguard. Solves the group transform from the bone rest positions, so it is not eyeballed.
+/** First-person arms: the SWAT character (Quaternius, CC0, already in the build) posed by its own
+ *  gun-hold clip, so the hands grip by construction instead of being posed by us. Only the arms are
+ *  in frame: the body sits behind the camera, which is why nothing of the torso or head is visible. */
+function buildFpArms() {
+  const src = assets.gltf.swat;
+  if (!src || !FP_ARMS) return;
+  const root = skelClone(src.scene);
+  root.traverse(o => {
+    if (o.isMesh) {
+      o.castShadow = false; o.receiveShadow = false; o.frustumCulled = false; o.renderOrder = 9;
+      if (o.material) { o.material = o.material.clone(); o.material.depthTest = true; o.material.envMapIntensity = 1.6; }
+    }
+  });
+  fpMixer = new THREE.AnimationMixer(root);
+  const clip = src.animations.find(a => /idle_gun/i.test(a.name)) || src.animations.find(a => /idle/i.test(a.name));
+  if (clip) { const a = fpMixer.clipAction(clip); a.play(); }
+  fpMixer.update(0.1);
+  root.updateMatrixWorld(true);
+  const bone = n => root.getObjectByName(n) || root.getObjectByName(n.replace(/\./g, '')) || null;
+  fpHandR = bone('Hand.R') || bone('HandR') || bone('Wrist.R');
+  fpHandL = bone('Hand.L') || bone('HandL') || bone('Wrist.L');
+  const g = new THREE.Group();
+  g.add(root);
+  g.scale.setScalar(0.92);
+  g.position.set(0, -1.28, 0.30);     // shoulders just behind and below the camera: arms reach into frame
+  weaponRig.add(g);
+  fpArms = g;
+  fpArms.userData.root = root;
+  return g;
+}
+
+/** line the right hand up with the weapon's grip; called whenever the weapon changes */
+function alignFpArms() {
+  if (!fpArms || !fpHandR) return;
+  const target = new THREE.Vector3(0.115, -0.235, -0.40);
+  fpArms.updateMatrixWorld(true);
+  const hand = fpHandR.getWorldPosition(new THREE.Vector3());
+  fpArms.position.sub(hand.sub(target));
+  fpArms.updateMatrixWorld(true);
+}
+
 function fitHands(gripZ = 0.10, guardZ = -0.20) {
   const g = weaponRig && weaponRig.userData.hands;
   const h = weaponRig && weaponRig.userData.holder;
@@ -820,6 +906,7 @@ function setHands(s, px, py, pz, rx, ry, rz) {
 
 /** point the rig at weapon i: rest pose, muzzle position, flash light */
 function applyWeaponBase(i) {
+  if (fpArms) setTimeout(alignFpArms, 0);
   const w = WEAPONS[i], h = weaponRig.userData.holders[i];
   if (!h) return;
   weaponRig.userData.holder = h;

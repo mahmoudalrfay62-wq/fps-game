@@ -35,6 +35,7 @@ const MODELS = {
   containerBlue: 'models/container-blue.glb',
   grenade: 'models/grenade.glb',
   sandbag: 'models/prop-sandbag.glb',
+  fpRifle: 'models/fp-rifle.glb',
   fortWall: 'models/fort-wall.glb',
   tankA: 'models/tank-a.glb',
   tankB: 'models/tank-b.glb',
@@ -452,6 +453,7 @@ export const MAPS = [
   { id: 'market',    name: 'السوق القديم',   kind: 'map' },
   { id: 'port',      name: 'الميناء',        kind: 'map' },
   { id: 'fort',      name: 'القلعة',         kind: 'map' },
+  { id: 'garage',    name: 'الموقف',         kind: 'map' },
   { id: 'war',       name: 'حرب الدبابات',   kind: 'war' },
 ];
 
@@ -460,6 +462,7 @@ const PALETTE = {
   warehouse: { sky: 0x121a26, fog: [0x141c28, 12, 88], sun: [0xb6cbe8, 2.1], hemi: [0x4a5d78, 0x1a140e, 1.9], ground: 0x7b7f83, night: true,  bg: 0.12, envI: 0.35, spawn: [0, 0, 32, 0] },
   market:    { sky: 0x7a4222, fog: [0x6b3a1e, 22, 96], sun: [0xff9a4a, 2.4],  hemi: [0xd8a878, 0x3a2a1c, 0.8],  ground: 0xb08a5c, night: false, bg: 0.20, envI: 0.35, spawn: [0, 0, 30, 0] },
   port:      { sky: 0x9fb6cc, fog: [0x9db2c6, 40, 155], sun: [0xffe0bc, 3.0], hemi: [0xc4d6ea, 0x4a4030, 0.95], ground: 0x8f8f88, night: false, bg: 0.26, envI: 0.45, spawn: [0, 0, 34, 0] },
+  garage:    { sky: 0x0c1512, fog: [0x0e1a16, 12, 80], sun: [0xb9e6cc, 2.7], hemi: [0x3a6a56, 0x17110b, 2.4], ground: 0x787b74, night: true, bg: 0.13, envI: 0.34, spawn: [0, 0, 28, 0] },
   fort:      { sky: 0xc4d6e8, fog: [0xd6c6a4, 55, 190], sun: [0xfff4dc, 4.2], hemi: [0xd6e4f5, 0x8a6a3c, 0.85], ground: 0xd2ab7c, night: false, bg: 0.30, envI: 0.50, spawn: [0, 0, 26, 0] },
 };
 
@@ -607,6 +610,21 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
     for (const [x, z] of [[-24, 0], [24, 0], [0, -24], [0, 24]]) box(gltf.lamp, x, z, 0, 5.4);
     scatter(26, [-28, 28], [-28, 28], [[0, 30, 6]]);
     run(gltf.jerrycan, -6, 14, 6, 14, 5, 0.4, 0.55);
+  } else if (id === 'garage') {
+    // a parking level: long container walls make corridors, cross walls close the ends,
+    // lamps hang over the lanes. Corridors are what makes this one play differently
+    for (const x of [-22, -8, 8, 22]) {
+      for (let i = 0; i < 5; i++) box(cont[(i + (x > 0 ? 1 : 0)) % 3], x, -28 + i * 14, Math.PI / 2, CL);
+    }
+    for (const z of [-30, 30]) {
+      for (const x of [-26, -13, 13, 26]) box(cont[(z > 0 ? 2 : 0)], x, z, 0, CL);
+    }
+    // stacked pair in the middle of the hall: the thing everyone fights around
+    box(cont[1], 0, 0, 0, CL);
+    box(cont[2], 0, 0, Math.PI / 2, CL, 2.6);
+    for (const [x, z] of [[-15, -14], [15, -14], [-15, 14], [15, 14], [0, -22], [0, 22]]) box(gltf.lamp, x, z, 0, 5.2);
+    for (const [x, z] of [[-15, 0], [15, 0], [0, -14], [0, 14]]) box(gltf.sandbag, x, z, 0, 1.8);
+    scatter(20, [-30, 30], [-30, 30], [[0, 28, 9], [0, 0, 7]]);
   }
 
   // Pick the spawn by looking through it: stand clear of every prop, then choose the
