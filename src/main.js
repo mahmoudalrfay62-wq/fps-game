@@ -1,6 +1,7 @@
 // main.js — game loop, player, weapon, HUD wiring.
 import * as THREE from 'three';
 import { loadAssets, buildWorld, buildWarWorld, buildMapWorld, MAPS, SPAWNS, mapAssetLoaded, ensureMapAssets, prefetchMapFiles } from './world.js';
+import { findBone, isMixamo, clipBelow } from './rig.js';
 import { War, Tank, TANK } from './tanks.js';
 import { Bots } from './bots.js';
 import { Sfx } from './sfx.js';
@@ -19,13 +20,13 @@ const CFG = {
   walk: 5.4, sprint: 8.2, crouchSpeed: 2.6,
   jump: 6.6, gravity: 22, coyote: 0.12, jumpBuf: 0.15,
   magSize: 30, reserve: 150, rpm: 750, damage: 26, headMul: 2.4,
-  reloadTime: 2.13, matchTime: 300, scoreToWin: 30,
+  reloadTime: 3.30, matchTime: 300, scoreToWin: 30,
 };
 
 // near/far/minMul: damage falls off between near and far metres, down to minMul of the base.
 // auto:false means one shot per press. zoom: scope field of view when aiming.
 const WEAPONS = [
-  { id:'mpx',    name:'RIFLE',  hands:true, glb:'mpx',       len:0.47, pos:[0.180,-0.225,-0.60], rot:[0, -Math.PI/2, 0], vs:0.74, dmg:24, rpm:750, mag:30, reserve:150, reload:2.05, kick:1.00, spread:0.0042, recoil:0.9,
+  { id:'mpx',    name:'RIFLE',  hands:true, glb:'mpx',       len:0.47, pos:[0.180,-0.225,-0.60], rot:[0, -Math.PI/2, 0], vs:0.74, dmg:24, rpm:750, mag:30, reserve:150, reload:3.30, kick:1.00, spread:0.0042, recoil:0.9,
     near:16, far:48, minMul:0.45, headMul:2.2, auto:true,  zoom:30, sfx:'smg' },
   { id:'p320',   name:'P320', glb:'p320',      len:0.30, pos:[0.170,-0.215,-0.46], rot:[0, -Math.PI/2, 0], dmg:32, rpm:430, mag:17, reserve:102, reload:1.55, kick:1.15, spread:0.0060, recoil:1.1, vs:0.62,
     near:12, far:40, minMul:0.50, headMul:2.6, auto:false, zoom:32, sfx:'pistol' },
@@ -312,12 +313,39 @@ function syncSettings() {
   [...$('setList').children].forEach(b => b.classList.toggle('on', b.dataset.id === selBtn));
 }
 
+// A slider drag fires an input event per pixel. Doing the full job on every one of them - a
+// synchronous localStorage write plus a layout pass over six buttons - is what makes the panel
+// feel like it has frozen on a phone. The layout now runs at most once a frame, and the write to
+// storage happens once the finger has been still for a moment.
+let cfgPersistT = 0, cfgPersistPending = false, cfgApplyRaf = 0;
+
+function persistBtnCfg() {
+  cfgPersistPending = false;
+  try { localStorage.setItem('fpsBtnCfg', JSON.stringify(loadBtnCfg())); } catch (e) {}
+}
+
+function schedulePersist() {
+  if (cfgPersistPending) { clearTimeout(cfgPersistT); }
+  cfgPersistPending = true;
+  cfgPersistT = setTimeout(persistBtnCfg, 160);
+}
+
+function scheduleCfgApply() {
+  if (cfgApplyRaf) return;
+  cfgApplyRaf = requestAnimationFrame(() => { cfgApplyRaf = 0; applyBtnCfg(); syncSettings(); });
+}
+
 function saveSettings(k, v) {
   const cfg = loadBtnCfg(), def = readDefaults();
   const c = Object.assign({}, cfg[selBtn] || def[selBtn]);
   c[k] = v; cfg[selBtn] = c;
-  try { localStorage.setItem('fpsBtnCfg', JSON.stringify(cfg)); } catch (e) {}
-  applyBtnCfg(); syncSettings();
+  // the number next to the slider follows the finger immediately: it is two DOM writes, and a
+  // readout that lags behind the drag is exactly what makes a panel feel stuck
+  const lab = k === 's' ? 'setSizeV' : k === 'x' ? 'setXV' : 'setYV';
+  const el = $(lab);
+  if (el) el.textContent = (k === 's' ? Math.round(v) + 'px' : Math.round(v) + '%');
+  scheduleCfgApply();
+  schedulePersist();
 }
 
 function openSettings() {
@@ -329,9 +357,18 @@ function openSettings() {
     list.appendChild(b);
   });
   syncSettings();
+  // While the panel is up, the six touch controls stop using backdrop-filter: each of them
+  // re-blurs the live WebGL canvas behind it every frame, and with a panel over them the
+  // compositor repaints that whole area. That blur is a per-frame cost with nothing to show
+  // for it while the panel is open.
+  document.body.classList.add('cfgOpen');
   $('settings').classList.remove('hidden');
 }
-function closeSettings() { $('settings').classList.add('hidden'); }
+function closeSettings() {
+  $('settings').classList.add('hidden');
+  document.body.classList.remove('cfgOpen');
+  if (cfgPersistPending) { clearTimeout(cfgPersistT); persistBtnCfg(); }
+}
 
 /** out of the match and back to the menu — the way out he was missing */
 // ------------------------------------------------------------------ character preview
@@ -422,8 +459,8 @@ function wireSettings() {
   $('setY').oninput = e => saveSettings('y', Number(e.target.value));
   $('setReset').onclick = () => {
     const cfg = loadBtnCfg(); delete cfg[selBtn];
-    try { localStorage.setItem('fpsBtnCfg', JSON.stringify(cfg)); } catch (e) {}
-    applyBtnCfg(); syncSettings();
+    scheduleCfgApply();
+    schedulePersist();
   };
   $('setDone').onclick = closeSettings;
   $('setClose').onclick = closeSettings;
@@ -992,9 +1029,8 @@ function buildFpArms() {
   if (clip) { const a = fpMixer.clipAction(clip); a.play(); }
   fpMixer.update(0.1);
   root.updateMatrixWorld(true);
-  const bone = n => root.getObjectByName(n) || root.getObjectByName(n.replace(/\./g, '')) || null;
-  fpHandR = bone('Hand.R') || bone('HandR') || bone('Wrist.R');
-  fpHandL = bone('Hand.L') || bone('HandL') || bone('Wrist.L');
+  fpHandR = findBone(root, 'handR');
+  fpHandL = findBone(root, 'handL');
   const g = new THREE.Group();
   g.add(root);
   g.scale.setScalar(0.92);

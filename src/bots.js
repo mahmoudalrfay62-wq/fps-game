@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { clone as skelClone } from 'three/addons/utils/SkeletonUtils.js';
 import { SPAWNS } from './world.js';
+import { findBone } from './rig.js';
 
 const NAMES = ['أحمد', 'كريم', 'سمير', 'طارق', 'يوسف', 'حسن', 'باسم', 'رامي'];
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -81,15 +82,15 @@ export class Bots {
         const clip = this.clips.find(c => c.name === name);
         if (clip) { acts[k] = mixer.clipAction(clip); acts[k].setLoop(k === 'death' ? THREE.LoopOnce : THREE.LoopRepeat); }
       }
-      const hips = bone(mesh, 'Hips');
+      const hips = findBone(mesh, 'hips');
       const bot = {
         mesh, mixer, acts, name: NAMES[i % NAMES.length], hp: 100, alive: true,
         pos: new THREE.Vector3(), state: 'idle', fireT: 1 + Math.random(), respawnT: 0,
         strafe: Math.random() < 0.5 ? 1 : -1, strafeT: 0, speed: 3.1 + Math.random() * 0.9,
         cur: null, deathT: 0, crouch: false, crouchT: 1 + Math.random() * 3, crouchAmt: 0,
         hips, hipsY: hips ? hips.position.y : 0,
-        ulL: bone(mesh, 'UpperLeg.L'), ulR: bone(mesh, 'UpperLeg.R'),
-        llL: bone(mesh, 'LowerLeg.L'), llR: bone(mesh, 'LowerLeg.R'),
+        ulL: findBone(mesh, 'upperLegL'), ulR: findBone(mesh, 'upperLegR'),
+        llL: findBone(mesh, 'lowerLegL'), llR: findBone(mesh, 'lowerLegR'),
         baseRot: { ulL: 0, ulR: 0, llL: 0, llR: 0 },
       };
       this.list.push(bot);

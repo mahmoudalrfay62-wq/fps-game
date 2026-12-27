@@ -21,9 +21,16 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 export function makeLocomotion(mesh, clips, opts = {}) {
   const pick = (re) => (clips || []).find(c => re.test(c.name || '')) || null;
-  const walkClip = opts.walk || pick(/\|walk$/i);
-  const runClip = opts.run || pick(/\|run$/i);
-  const idleClip = opts.idle || pick(/idle_gun/i) || pick(/idle/i);
+  // the regexes take the Quaternius names (CharacterArmature|Walk) and the Mixamo ones (Walk,
+  // mixamorig:Walk, Running) so the blend survives the character swap without being rewritten
+  const walkClip = opts.walk || pick(/\|walk$/i) || pick(/^walk$/i) || pick(/walk/i);
+  const runClip = opts.run || pick(/\|run$/i) || pick(/^run(ning)?$/i) || pick(/run(ning)?/i);
+  const idleClip = opts.idle || pick(/idle_gun/i) || pick(/rifle ?idle/i) || pick(/idle/i);
+  // ground speed each clip covers at timeScale 1. Defaults are measured from the Quaternius
+  // clips; the Mixamo Walk is 1.653 m per 1.367 s cycle, so 1.21 m/s, passed in when that rig is
+  // the one on screen.
+  const walkNat = opts.walkNat || WALK_NAT;
+  const runNat = opts.runNat || RUN_NAT;
 
   const mixer = new THREE.AnimationMixer(mesh);
   const A = {};
@@ -54,7 +61,7 @@ export function makeLocomotion(mesh, clips, opts = {}) {
       // idle hands over quickly when the character starts moving, and takes the weight back
       // slowly when it stops, so a bot that stutters on cover does not flicker
       this._idleW += ((moving ? 0 : 1) - this._idleW) * Math.min(1, dt * (moving ? 14 : 6));
-      const t = clamp((v - WALK_NAT) / (RUN_NAT - WALK_NAT), 0, 1);
+      const t = clamp((v - walkNat) / (runNat - walkNat), 0, 1);
       // biased toward Run: above the walk range the run clip takes over fast, so the hand-pose
       // difference between the two clips cannot sit half-and-half on screen
       const wRun = Math.pow(t, 0.72);
@@ -62,8 +69,8 @@ export function makeLocomotion(mesh, clips, opts = {}) {
       A.walk.setEffectiveWeight(g * (1 - wRun));
       A.run.setEffectiveWeight(g * wRun);
       if (A.idle) A.idle.setEffectiveWeight(this._idleW);
-      A.walk.timeScale = clamp(v / WALK_NAT, 0.55, 1.9);
-      A.run.timeScale = clamp(v / RUN_NAT, 0.65, 1.75);
+      A.walk.timeScale = clamp(v / walkNat, 0.55, 1.9);
+      A.run.timeScale = clamp(v / runNat, 0.65, 1.75);
     },
     // the numbers a verification pass needs: weights sum to 1 and the cycle length follows speed
     state() {
