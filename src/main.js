@@ -208,7 +208,7 @@ async function boot() {
   state.phase = 'menu';
   $('loader').style.opacity = '0';
   setTimeout(() => $('loader').classList.add('hidden'), 420);
-  $('menuBg').style.backgroundImage = 'none';
+  $('menuBg').style.backgroundImage = "url('./assets/ui/menu-bg.jpg')";
   console.log('boot: rooms start');
   refreshRooms();
   console.log('boot: rooms called');
