@@ -25,7 +25,7 @@ const CFG = {
 // near/far/minMul: damage falls off between near and far metres, down to minMul of the base.
 // auto:false means one shot per press. zoom: scope field of view when aiming.
 const WEAPONS = [
-  { id:'mpx',    name:'RIFLE',  hands:true, glb:'mpx',       len:0.47, pos:[0.180,-0.225,-0.60], rot:[0, -Math.PI/2, 0], vs:0.74, dmg:24, rpm:750, mag:30, reserve:150, reload:3.2, kick:1.00, spread:0.0042, recoil:0.9,
+  { id:'mpx',    name:'RIFLE',  hands:true, glb:'mpx',       len:0.47, pos:[0.180,-0.225,-0.60], rot:[0, -Math.PI/2, 0], vs:0.74, dmg:24, rpm:750, mag:30, reserve:150, reload:2.05, kick:1.00, spread:0.0042, recoil:0.9,
     near:16, far:48, minMul:0.45, headMul:2.2, auto:true,  zoom:30, sfx:'smg' },
   { id:'p320',   name:'P320', glb:'p320',      len:0.30, pos:[0.170,-0.215,-0.46], rot:[0, -Math.PI/2, 0], dmg:32, rpm:430, mag:17, reserve:102, reload:1.55, kick:1.15, spread:0.0060, recoil:1.1, vs:0.62,
     near:12, far:40, minMul:0.50, headMul:2.6, auto:false, zoom:32, sfx:'pistol' },
@@ -380,13 +380,6 @@ function initCharPreview() {
   const pivot = new THREE.Group();
   pivot.add(model);
   sc.add(pivot);
-  // Idle for the operator: a slow weight shift, a breathing rise and a head that turns right
-  // then left. Three sines on one canvas, no extra render passes, so it costs nothing on the phone.
-  let headBone = null;
-  model.traverse(o => { if (o.isBone && !headBone && /head/i.test(o.name || '')) headBone = o; });
-  const headBase = headBone ? headBone.rotation.y : 0;
-  const modelY = model.position.y;
-  const idleT0 = performance.now();
   const cam = new THREE.PerspectiveCamera(30, 1, 0.1, 40);
   cam.position.set(0, 1.35, 4.6); cam.lookAt(0, 0.92, 0);
   pvState = { r, sc, cam, pivot };
@@ -402,12 +395,7 @@ function initCharPreview() {
     requestAnimationFrame(loop);
     const menu = document.getElementById('menu');
     if (!menu || menu.classList.contains('hidden')) return;
-    const t = (performance.now() - idleT0) * 0.001;
-    pivot.rotation.y += 0.0022;                                  // the slow turn that shows the kit
-    pivot.position.x = Math.sin(t * 0.55) * 0.012;               // weight shift, hip to hip
-    pivot.rotation.z = Math.sin(t * 0.55) * 0.016;
-    model.position.y = modelY + Math.sin(t * 1.15) * 0.006;      // breathing
-    if (headBone) headBone.rotation.y = headBase + Math.sin(t * 0.62) * 0.42;   // right, then left
+    pivot.rotation.y += 0.008;
     r.render(sc, cam);
   };
   requestAnimationFrame(loop);
@@ -1908,7 +1896,6 @@ function pause() {
 /** verification hooks only: find a wall and stand in front of it (never shipped) */
 
 if (false) {  // verification hooks disabled for shipping
-
   window.__mo = () => { const s = devMotion && devMotion.state; return s ? { live: s.live, rx: +s.rx.toFixed(4), rz: +s.rz.toFixed(4), px: +s.px.toFixed(4), py: +s.py.toFixed(4) } : null; };
   window.__dev = (b, g) => { const e = new Event('deviceorientation'); Object.defineProperty(e, 'beta', { value: b }); Object.defineProperty(e, 'gamma', { value: g }); window.dispatchEvent(e); return true; };
   window.__bbox = () => {
@@ -2450,7 +2437,7 @@ function updateWeapon(dt) {
     base.z + recoilKick * 0.055
   );
   h.rotation.set(
-    br.x + recoilKick * 0.085 + raise * 0.55 + sp * 0.10 - landDip * 1.6,   // kick climbs, never dips
+    br.x + raise * 0.55 + sp * 0.10 - landDip * 1.6,   // no recoil pitch: the weapon keeps the asset's pose
     br.y + ud.swayY * 2.4 + swing * 1.3 - sp * 0.18,
     br.z + wbx * 1.6 + ud.swayX * 1.2 + swing * 2.4 + sp * 0.10
   );
@@ -2460,14 +2447,8 @@ function updateWeapon(dt) {
   if (rv && rv.userData.home) {
     const mo = devMotion ? devMotion.tick(dt) : { rx: 0, rz: 0, px: 0, py: 0 };
     const hp = rv.userData.home.p, hr = rv.userData.home.r;
-    // Sprint sway, CoD style: the weapon pulls in and down and rocks side to side with the
-    // stride. Additive on top of the phone-motion lag, and faded out completely while aiming.
-    const sprintSway = clamp((p.sprintAmt || 0) * (1 - (ud.aimAmt || 0)), 0, 1);
-    const rock = Math.sin(p.step * 0.5) * 0.034 * sprintSway;
-    const pull = 0.024 * sprintSway;
-    const drop = 0.020 * sprintSway;
-    rv.position.set(hp.x + mo.px + rock, hp.y + mo.py - drop, hp.z + pull);
-    rv.rotation.set(hr.x + mo.rx, hr.y, hr.z + mo.rz + rock * 1.15);
+    rv.position.set(hp.x + mo.px, hp.y + mo.py, hp.z);
+    rv.rotation.set(hr.x + mo.rx, hr.y, hr.z + mo.rz);
     ud.mo = mo;
   }
   // aim down the sights: bring the weapon to the middle and shrink the sway to nothing
