@@ -15,12 +15,18 @@ node tools/gen-core.mjs .
 
 cp -r index.html sw.js src assets SOURCES.md BUILD.md "$TMP"/
 mkdir -p "$TMP"/tools
-cp tools/build.sh tools/gen-core.mjs "$TMP"/tools/
+cp tools/build.sh tools/gen-core.mjs tools/bake-spawns.mjs "$TMP"/tools/
 
 # the desert map is glb-only, 4.09 MB, and already compressed as far as it goes: it does not
 # fit the ceiling, so it is not in the archive and not in the picker.
 rm -f "$TMP"/assets/models/map-desert.glb
 rm -rf "$TMP"/assets/raw
+
+# bake the per-map spawns into src/spawns.js (skipped when it is newer than the sources)
+node tools/bake-spawns.mjs "$TMP" --force
+
+# the bake added a file, so the CORE list is regenerated before the stamp
+node tools/gen-core.mjs "$TMP"
 
 sed -i "s/^const BUILD = '.*';/const BUILD = '$TOKEN';/" "$TMP"/sw.js
 grep -q "const BUILD = '$TOKEN';" "$TMP"/sw.js || { echo "stamp failed"; exit 1; }

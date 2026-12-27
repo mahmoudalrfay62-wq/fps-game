@@ -2,7 +2,7 @@
 // guest loads it from this cache, not from the network.
 // BUILD is rewritten by tools/build.sh on every build, so a new publish always gets a
 // fresh cache and the old one is deleted on activate. Never ship this file with a stale BUILD.
-const BUILD = '20261228-005233';
+const BUILD = '20261228-005624';
 const CACHE = 'dust-fps-' + BUILD;
 const CORE = [
   '.', './assets/audio/footstep_concrete_000.ogg', './assets/audio/footstep_concrete_001.ogg',
@@ -39,7 +39,8 @@ const CORE = [
   './assets/lib/jsm/utils/BufferGeometryUtils.js', './assets/lib/jsm/utils/SkeletonUtils.js',
   './assets/lib/three-mesh-bvh.js', './assets/lib/three.module.js', './src/bots.js',
   './src/loco.js', './src/main.js', './src/motion.js', './src/net.js', './src/rifle.js',
-  './src/rig.js', './src/rtc.js', './src/sfx.js', './src/tanks.js', './src/world.js',
+  './src/rig.js', './src/rtc.js', './src/sfx.js', './src/spawns.js', './src/tanks.js',
+  './src/world.js',
 ];
 
 self.addEventListener('install', e => {

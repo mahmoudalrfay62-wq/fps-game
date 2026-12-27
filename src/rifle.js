@@ -87,55 +87,44 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
       if (!wc) return { err: 'no cam' };
       let root = vm; while (root.parent) root = root.parent;
       root.updateMatrixWorld(true); wc.updateMatrixWorld(true);
-      // The two anchors are taken once, in the body mesh's OWN local space, then re-derived through
-      // its live matrix each call: the group's transform changes every call, so any world-space
-      // cache would feed the previous fit back into the next one.
-      let a1 = null, a2 = null, dp = 0, body = null;
-      const v = new THREE.Vector3();
-      const fit = vm.userData.fitAnchors;
-      if (fit) {
-        body = fit.mesh;
-        a1 = fit.a1.clone().applyMatrix4(body.matrixWorld);
-        a2 = fit.a2.clone().applyMatrix4(body.matrixWorld);
-        dp = a1.distanceTo(a2);
-      } else {
+      const P = vm.parent;
+      const pq = new THREE.Quaternion(); const ps = new THREE.Vector3(); const pp = new THREE.Vector3();
+      P.matrixWorld.decompose(pp, pq, ps);
+      // anchors are cached in the VIEWMODEL's own space, not the mesh's: a mesh-space cache gets
+      // multiplied by the group scale on the next call, so the fit chased its own tail.
+      let l1 = vm.userData.fitL1, l2 = vm.userData.fitL2;
+      if (!l1) {
         const cands = [];
         vm.traverse(o => {
           if (!o.isMesh || !o.geometry || !o.geometry.attributes.position) return;
-          const n = o.geometry.attributes.position.count;
-          if (n < 200) return;
+          if (o.geometry.attributes.position.count < 200) return;
           o.geometry.computeBoundingBox();
           const dg = o.geometry.boundingBox.getSize(new THREE.Vector3()).length() * o.matrixWorld.getMaxScaleOnAxis();
           cands.push([dg, o]);
         });
         cands.sort((a, b) => b[0] - a[0]);
+        const v = new THREE.Vector3();
         for (const [, o] of cands) {
-          const posAttr = o.geometry.attributes.position;
+          const pa = o.geometry.attributes.position;
           const c = new THREE.Vector3();
           const pts = [];
-          for (let i = 0; i < posAttr.count; i++) {
-            v.fromBufferAttribute(posAttr, i);
-            pts.push(v.clone()); c.add(v);
-          }
+          for (let i = 0; i < pa.count; i++) { v.fromBufferAttribute(pa, i); pts.push(v.clone()); c.add(v); }
           c.multiplyScalar(1 / pts.length);
           let b1 = pts[0], b2 = pts[0], d1 = -1, d2 = -1;
           for (const q of pts) {
             const d = q.distanceTo(c);
             if (d > d1) { d2 = d1; b2 = b1; d1 = d; b1 = q; } else if (d > d2) { d2 = d; b2 = q; }
           }
-          const dd = b1.distanceTo(b2);
-          if (dd > 1e-3) {
-            body = o;
-            vm.userData.fitAnchors = { mesh: o, a1: b1.clone(), a2: b2.clone() };
-            a1 = b1.clone().applyMatrix4(o.matrixWorld);
-            a2 = b2.clone().applyMatrix4(o.matrixWorld);
-            dp = dd * o.matrixWorld.getMaxScaleOnAxis();
-            break;
-          }
+          if (b1.distanceTo(b2) < 1e-3) continue;
+          const w1 = b1.clone().applyMatrix4(o.matrixWorld), w2 = b2.clone().applyMatrix4(o.matrixWorld);
+          l1 = vm.worldToLocal(w1.clone()); l2 = vm.worldToLocal(w2.clone());
+          vm.userData.fitL1 = l1.clone(); vm.userData.fitL2 = l2.clone();
+          vm.userData.fitMesh = o.name || '';
+          break;
         }
       }
-      if (!a1) return { err: 'no body' };
-      // world-space basis of the weapon camera
+      if (!l1) return { err: 'no body' };
+      // targets, in the parent space the viewmodel's own transform lives in
       const e = wc.matrixWorld.elements;
       const cPos = new THREE.Vector3(e[12], e[13], e[14]);
       const right = new THREE.Vector3(e[0], e[1], e[2]).normalize();
@@ -146,34 +135,27 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
         .addScaledVector(right, x * D * tanHalf * aspect)
         .addScaledVector(up, y * D * tanHalf)
         .addScaledVector(fwd, D);
-      const qB = un(ta[0], ta[1]), qM = un(tb[0], tb[1]);
-      const dq = qB.distanceTo(qM);
-      const sc = dq / dp;
+      const wB = un(ta[0], ta[1]), wM = un(tb[0], tb[1]);
+      const qB = wB.clone().sub(pp).applyQuaternion(pq.clone().invert()).divide(ps);
+      const qM = wM.clone().sub(pp).applyQuaternion(pq.clone().invert()).divide(ps);
+      const dp = l1.distanceTo(l2), dq = qB.distanceTo(qM);
       const rMin = new THREE.Quaternion().setFromUnitVectors(
-        a2.clone().sub(a1).normalize(), qM.clone().sub(qB).normalize());
-      const baseQ = (vm.userData.solve && vm.userData.solve.quat) || vm.quaternion.toArray();
-      const R0 = new THREE.Quaternion(baseQ[0], baseQ[1], baseQ[2], baseQ[3]);
-      // keep the pose's own roll about the anchor axis: strip rMin from the current world rotation
-      const curW = new THREE.Quaternion(); vm.getWorldQuaternion(curW);
-      const delta = curW.clone().multiply(rMin.clone().invert());
+        l2.clone().sub(l1).normalize(), qM.clone().sub(qB).normalize());
       const n = qM.clone().sub(qB).normalize();
+      const delta = vm.quaternion.clone().multiply(rMin.clone().invert());
       const dot = delta.x * n.x + delta.y * n.y + delta.z * n.z;
       const twist = new THREE.Quaternion(n.x * dot, n.y * dot, n.z * dot, delta.w).normalize();
-      const R = twist.clone().multiply(rMin);
-      const tW = qB.clone().sub(a1.clone().multiplyScalar(sc).applyQuaternion(R));
-      // world -> vm's parent space
-      const P = vm.parent;
-      const pm = P.matrixWorld.clone();
-      const pq = new THREE.Quaternion(); const ps = new THREE.Vector3(); const pp = new THREE.Vector3();
-      pm.decompose(pp, pq, ps);
-      const pqInv = pq.clone().invert();
-      const localPos = tW.clone().sub(pp).applyQuaternion(pqInv).divide(ps);
-      const localQ = pqInv.clone().multiply(R);
-      const localS = sc / ps.x;
-      vm.position.copy(localPos); vm.quaternion.copy(localQ); vm.scale.setScalar(localS);
+      const R = twist.clone().multiply(rMin).multiply(vm.quaternion);
+      const sc = dq / dp;
+      const pNew = qB.clone().sub(l1.clone().multiplyScalar(sc).applyQuaternion(R));
+      vm.quaternion.copy(R); vm.scale.setScalar(sc); vm.position.copy(pNew);
       vm.updateMatrixWorld(true);
-      const chk = [a1, a2].map(a => { const w = a.clone().multiplyScalar(localS).applyQuaternion(R).add(tW); const q = w.clone().project(wc); return [+q.x.toFixed(3), +q.y.toFixed(3), +q.z.toFixed(3)]; });
-      return { D, s: +localS.toFixed(5), dp: +dp.toFixed(4), mesh: body.name.slice(0, 16), chk };
+      const chk = [l1, l2].map(a => {
+        const w = a.clone().multiplyScalar(sc).applyQuaternion(R).add(pNew);
+        w.applyMatrix4(P.matrixWorld); const q = w.clone().project(wc);
+        return [+q.x.toFixed(3), +q.y.toFixed(3), +q.z.toFixed(3)];
+      });
+      return { D, s: +sc.toFixed(5), dp: +dp.toFixed(4), mesh: vm.userData.fitMesh, chk };
     },
     tick: dt => { if (live) live.tick(dt); },
     shoot: () => { if (live) live.shoot(); },

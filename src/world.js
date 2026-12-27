@@ -1,6 +1,7 @@
 // world.js — downloads, map assembly, collision. Every visible asset is a downloaded,
 // authored file (see assets/manifest.json for URL + licence of each one).
 import * as THREE from 'three';
+import { BAKED_SPAWNS } from './spawns.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
@@ -623,6 +624,8 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
   const placed = [];      // cover: what the spawn should look at
   const blockers = [];    // everything solid, poles included: what the spawn must not stand in
   let forcedSpawn = null; // a map made of one downloaded model picks its own spawn by ray
+  // the spawn this map was baked with at build time; the scan below is the safety net only
+  const baked = BAKED_SPAWNS[id] || null;
   let SPAWN_NOTE = '';
   let SPAWN_TOP = [];
   let edgeR = 0;          // the walled edge of a fenced map, 0 when the map has none
@@ -1114,7 +1117,7 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
   // A city map must never fall back to the prop-only ring scan: that scan knows nothing about
   // the buildings, so it happily picks a point on top of one and the player spawns on a roof
   // looking down at the street. Scan the block itself for a point whose floor is street level.
-  let spawn = forcedSpawn;
+  let spawn = forcedSpawn || (baked ? baked.slice() : null);
   if (!spawn && cityBB) {
     const colM = statics.filter(s2 => s2 && s2.name === 'city-proxy').concat([g]);
     const rcs = new THREE.Raycaster();
