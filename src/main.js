@@ -17,7 +17,7 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const CFG = {
   eye: 1.68, eyeCrouch: 1.15, radius: 0.34,
   walk: 5.4, sprint: 8.2, crouchSpeed: 2.6,
-  jump: 6.6, gravity: 22,
+  jump: 6.6, gravity: 22, coyote: 0.12, jumpBuf: 0.15,
   magSize: 30, reserve: 150, rpm: 750, damage: 26, headMul: 2.4,
   reloadTime: 2.05, matchTime: 300, scoreToWin: 30,
 };
@@ -66,7 +66,7 @@ const ray = new THREE.Raycaster();
 const downRay = new THREE.Raycaster();
 downRay.far = 6;
 let aimHeld = false;
-let mouseDown = false, lastShot = 0, recoil = 0, recoilKick = 0, spread = 0, bobT = 0, shake = 0;
+let mouseDown = false, lastShot = 0, nextShotAt = 0, recoil = 0, recoilKick = 0, spread = 0, bobT = 0, shake = 0;
 let HANDS = null;   // first-person hands transform, tuned in buildHands
 let pointerLocked = false;
 let net = null;
@@ -1050,6 +1050,7 @@ function switchWeapon(i) {
   state.mags[state.weapon] = { mag: state.ammo, res: state.reserve };
   state.weapon = i;
   state.ammo = state.mags[i].mag; state.reserve = state.mags[i].res;
+  nextShotAt = 0;
   const onlyRifle = !!(weaponRig.userData && weaponRig.userData.rifle);
   weaponRig.userData.holders.forEach((h, k) => { if (h) h.visible = !onlyRifle && k === i; });
   applyWeaponBase(i);
@@ -1758,12 +1759,30 @@ function wireTouch() {
 
 // One jump per press, and only from standing on the ground. The touch button and the
 // space bar share this so both feel the same.
-function doJump() {
+// The press is remembered for a moment and the ground is still jumpable for a moment after the
+// feet leave it. A tap and a frame never line up on a phone: at 30 fps a press lands up to 33 ms
+// away from the frame that could act on it, and walking off a 0.5 m ledge takes 200 ms to fall.
+function requestJump() {
   if (state.phase !== 'play' || !state.alive || !player) return;
-  if (!player.onGround || state.stance !== 'stand') return;
-  player.vel.y = CFG.jump;
-  player.onGround = false;
-  if (sfx && sfx.play) sfx.play('step', { gain: 0.25, rate: 1.5 });
+  player.jumpBuf = CFG.jumpBuf;
+}
+
+function doJump() {
+  requestJump();
+}
+
+/** the jump itself, once per frame, after gravity and before the body moves */
+function stepJump(dt) {
+  const p = player;
+  if (!p) return;
+  if (p.onGround) p.coyote = CFG.coyote;
+  else p.coyote = Math.max(0, (p.coyote || 0) - dt);
+  p.jumpBuf = Math.max(0, (p.jumpBuf || 0) - dt);
+  if (p.jumpBuf > 0 && p.coyote > 0 && state.stance === 'stand') {
+    p.vel.y = CFG.jump;
+    p.onGround = false; p.coyote = 0; p.jumpBuf = 0;
+    if (sfx && sfx.play) sfx.play('step', { gain: 0.25, rate: 1.5 });
+  }
 }
 
 // ------------------------------------------------------------------ input
@@ -1798,6 +1817,7 @@ function wireUI() {
   }, { passive: true });
   addEventListener('keydown', e => {
     keys[e.code] = true;
+    if (e.code === 'Space' && !e.repeat) requestJump();
     if (e.code === 'KeyR') reload();
     if (e.code === 'KeyC') setStance('crouch');
     if (e.code === 'KeyZ') setStance('prone');
@@ -1941,6 +1961,7 @@ function reload() {
     const take = Math.min(need, state.reserve);
     state.ammo += take; state.reserve -= take;
     state.reloading = false;
+    nextShotAt = 0;                      // the first round after a reload leaves on the frame it ends
     $('reloadHint').classList.add('hidden');
     updateHud();
   }, w.reload * 1000);
@@ -1957,8 +1978,12 @@ function shoot(now) {
   state.shotsEntered = (state.shotsEntered || 0) + 1;
   if (state.reloading || !state.alive) return;
   const w = W();
-  if (now - lastShot < 60000 / w.rpm) return;
   if (state.ammo <= 0) { reload(); return; }
+  // The shot is scheduled off the weapon's own rate, not off the frame that happened to arrive.
+  const interval = 60000 / w.rpm;
+  if (now < nextShotAt) return;
+  nextShotAt = nextShotAt > 0 ? nextShotAt + interval : now + interval;
+  if (nextShotAt < now) nextShotAt = now + interval;
   lastShot = now;
   state.ammo--;
   updateHud();
@@ -2206,7 +2231,7 @@ function movePlayer(dt) {
   p.vel.z += (wish.z * wishSpeed - p.vel.z) * kAcc;
   if (wishSpeed < 0.1 && Math.hypot(p.vel.x, p.vel.z) < 0.06) { p.vel.x = 0; p.vel.z = 0; }
   p.vel.y -= CFG.gravity * dt;
-  if (p.onGround && keys.Space && state.stance === 'stand') { p.vel.y = CFG.jump; p.onGround = false; }
+  stepJump(dt);
 
   const chest = p.pos.clone().setY(p.pos.y + 0.95);
   const tryMove = (axis, amount) => {
