@@ -193,6 +193,7 @@ async function boot() {
 
   sfx = new Sfx();
   buildWeapon();
+  buildImpactFx();
   console.log('boot: weapon ok');
   bots = new Bots(scene, assets, colliders, { onKill: onBotKilled, onPlayerHit: onPlayerHit, sfx, count: LOW ? 3 : 5 });
   bots.mountGuns(() => gunModelForBot('mpx'));
@@ -244,7 +245,7 @@ async function boot() {
 
   const q = new URLSearchParams(location.search);
   if (q.has('auto')) {
-    startMatch('solo', true);
+    startMatch('solo', true, q.get('map') || undefined);
     if (q.has('pos')) {
       const [x, y, z, yaw, pitch] = q.get('pos').split(',').map(Number);
       player.pos.set(x, y, z); player.yaw = yaw; player.pitch = pitch || 0;
@@ -868,6 +869,12 @@ function buildWeapon() {
   // muzzle flash sprite from the Kenney particle pack
   const flashTex = new THREE.TextureLoader().load('./assets/ui/particles/flare_01.png');
   if (assets && assets.tex) assets.tex.flare = flashTex;   // impacts reuse the same downloaded sprite
+  // dust_01.png is flare_01.png with its glow converted to alpha, so a puff reads as dust instead of a black card
+  const dustTex = new THREE.TextureLoader().load('./assets/ui/particles/dust_01.png');
+  if (assets && assets.tex) assets.tex.dust = dustTex;
+  const markTex = new THREE.TextureLoader().load('./assets/ui/particles/hitmark_01.png');
+  const holeTex = new THREE.TextureLoader().load('./assets/ui/particles/hole_01.png');
+  if (assets && assets.tex) { assets.tex.hitmark = markTex; assets.tex.hole = holeTex; }
   const mat = new THREE.SpriteMaterial({ map: flashTex, color: 0xffd9a0, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, depthTest: false, opacity: 0 });
   muzzle = new THREE.Sprite(mat);
   muzzle.scale.setScalar(0.14);
@@ -1068,24 +1075,185 @@ function fireTracer(from, to) {
   t.userData.life = 0.06;
 }
 
-function impact(at, normal, kind) {
-  // dust puff from the Kenney particle pack
-  const spr = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: (assets.tex && assets.tex.flare) || null, color: kind === 'blood' ? 0xb01818 : 0xd8c7a2,
-    transparent: true, opacity: 0.75, depthWrite: false, blending: THREE.AdditiveBlending,
+// ---------------------------------------------------------------- bullet impacts
+// A ground splash where the round lands: a dust puff and a handful of chips that bounce once,
+// or a short spray of sparks on metal. Every sprite and every chip is created once and reused,
+// so a firefight allocates nothing and a phone does not stutter while the collector catches up.
+const IMP_N = 16, DEB_N = 64, DEC_N = 14, FL_N = 12;
+const impPool = [];
+let impNext = 0, debris = null, debPos = null, debCol = null, debVel = null, debLife = null, debNext = 0;
+const decPool = []; let decNext = 0;
+const flPool = []; let flNext = 0;   // a short bright core: what makes a hit read at a glance
+const _zAxis = new THREE.Vector3(0, 0, 1);
+const IMP_COL = { dust: 0xe8ddc2, spark: 0xffc46a, blood: 0x9c1414 };
+const _in = new THREE.Vector3();
+
+function buildImpactFx() {
+  const texDust = (assets.tex && assets.tex.dust) || null;
+  const texFlare = (assets.tex && assets.tex.flare) || null;
+  const texHole = (assets.tex && assets.tex.hole) || null;
+  const quad = new THREE.PlaneGeometry(1, 1);
+  for (let i = 0; i < IMP_N; i++) {
+    const matDust = new THREE.MeshBasicMaterial({
+      map: texDust, color: 0xfff0d4, transparent: true, opacity: 0,
+      depthWrite: false, depthTest: false, fog: false, blending: THREE.AdditiveBlending,
+    });
+    const matSpark = new THREE.MeshBasicMaterial({
+      map: texFlare, color: 0xffc46a, transparent: true, opacity: 0,
+      depthWrite: false, depthTest: false, fog: false, blending: THREE.AdditiveBlending,
+    });
+    const mesh = new THREE.Mesh(quad, matDust);
+    mesh.visible = false; mesh.renderOrder = 6; mesh.frustumCulled = false;
+    scene.add(mesh);
+    impPool.push({ mesh, mat: matDust, matDust, matSpark, t: 1, life: 0.4, s0: 0.2, grow: 2 });
+  }
+  debPos = new Float32Array(DEB_N * 3);
+  debCol = new Float32Array(DEB_N * 3);
+  debVel = new Float32Array(DEB_N * 3);
+  debLife = new Float32Array(DEB_N);
+  for (let i = 0; i < DEB_N; i++) debPos[i * 3 + 1] = -999;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(debPos, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(debCol, 3));
+  debris = new THREE.Points(geo, new THREE.PointsMaterial({
+    size: 0.09, sizeAttenuation: true, vertexColors: true, transparent: true, opacity: 1, depthWrite: false,
   }));
-  spr.position.copy(at);
-  spr.scale.setScalar(0.22 + Math.random() * 0.14);
-  scene.add(spr);
-  const t0 = performance.now();
-  const anim = () => {
-    const t = (performance.now() - t0) / 320;
-    if (t >= 1) { scene.remove(spr); spr.material.dispose(); return; }
-    spr.material.opacity = 0.55 * (1 - t);
-    spr.scale.setScalar(0.22 + t * 0.5);
-    requestAnimationFrame(anim);
-  };
-  requestAnimationFrame(anim);
+  debris.frustumCulled = false; debris.renderOrder = 6;
+  scene.add(debris);
+  // the impact core: a tight additive flare, gone in about a tenth of a second
+  for (let i = 0; i < FL_N; i++) {
+    const mat = new THREE.MeshBasicMaterial({
+      map: texFlare, color: 0xffe2b4, transparent: true, opacity: 0,
+      depthWrite: false, depthTest: false, fog: false, blending: THREE.AdditiveBlending,
+    });
+    const mesh = new THREE.Mesh(quad, mat);
+    mesh.visible = false; mesh.frustumCulled = false; mesh.renderOrder = 7;
+    scene.add(mesh);
+    flPool.push({ mesh, mat, t: 1, life: 0.14 });
+  }
+  // the mark a round leaves: a dark hole with a chipped light rim. It is what still reads at 6-8 m,
+  // where a puff is only a few pixels, so it is drawn a little larger than life on purpose.
+  const mq = new THREE.PlaneGeometry(1, 1);
+  for (let i = 0; i < DEC_N; i++) {
+    const mat = new THREE.MeshBasicMaterial({
+      map: texHole, color: 0xffffff, transparent: true, opacity: 0,
+      depthWrite: false, depthTest: false, fog: false,
+    });
+    const mesh = new THREE.Mesh(mq, mat);
+    mesh.visible = false; mesh.frustumCulled = false; mesh.renderOrder = 4;
+    scene.add(mesh);
+    decPool.push({ mesh, mat, op: 0.95, t: 1, life: 9 });
+  }
+}
+
+/** metal throws sparks, everything else throws dust: read from the surface that was hit */
+function impactKindFor(obj) {
+  const mn = ((obj && obj.material && obj.material.name) || '') + ' ' + ((obj && obj.name) || '');
+  return /container|metal|steel|barrel|pipe|lamp|gate|tank|car|iron/i.test(mn) ? 'spark' : 'dust';
+}
+
+function emitChip(at, n, metal) {
+  const i = debNext; debNext = (debNext + 1) % DEB_N;
+  const k = i * 3;
+  debPos[k] = at.x + n.x * 0.03; debPos[k + 1] = at.y + n.y * 0.03; debPos[k + 2] = at.z + n.z * 0.03;
+  const sp = metal ? 3.4 : 1.5;
+  debVel[k] = n.x * sp + (Math.random() - 0.5) * 1.7;
+  debVel[k + 1] = n.y * sp + Math.random() * 1.8 + 0.5;
+  debVel[k + 2] = n.z * sp + (Math.random() - 0.5) * 1.7;
+  debLife[i] = metal ? 0.26 : 0.8 + Math.random() * 0.4;
+  debCol[k] = 1;
+  debCol[k + 1] = metal ? 0.78 : 0.93;
+  debCol[k + 2] = metal ? 0.38 : 0.74;
+  debris.geometry.attributes.color.needsUpdate = true;
+}
+
+function impact(at, normal, kind) {
+  if (!impPool.length) return;
+  if (window.__fx) window.__fx.impact++;
+  if (window.__impCount !== undefined) window.__impCount++;
+  const metal = kind === 'spark';
+  _in.set(normal ? normal.x : 0, normal ? normal.y : 0, normal ? normal.z : 0);
+  if (_in.lengthSq() < 0.01) _in.set(0, 1, 0); else _in.normalize();
+  const e = impPool[impNext]; impNext = (impNext + 1) % IMP_N;
+  e.mesh.position.copy(at).addScaledVector(_in, 0.04);
+  e.mesh.quaternion.copy(camera.quaternion);
+  e.s0 = metal ? 0.12 : kind === 'blood' ? 0.16 : 0.50 + Math.random() * 0.14;
+  e.grow = metal ? 1.4 : 2.4;
+  e.life = metal ? 0.2 : kind === 'blood' ? 0.24 : 0.50;
+  e.t = 0;
+  e.mat = metal ? e.matSpark : e.matDust;
+  e.mesh.material = e.mat;
+  e.mat.color.setHex(metal ? IMP_COL.spark : kind === 'blood' ? 0xb03030 : 0xfff0d4);
+  e.mat.opacity = 1;
+  e.mat.rotation = Math.random() * 6.28;
+  e.mesh.scale.setScalar(e.s0);
+  e.mesh.visible = true;
+  if (kind !== 'blood' && decPool.length) {
+    const d = decPool[decNext]; decNext = (decNext + 1) % DEC_N;
+    const size = metal ? 0.50 : 0.95 + Math.random() * 0.10;
+    d.mesh.position.copy(at).addScaledVector(_in, 0.015);
+    d.mesh.quaternion.setFromUnitVectors(_zAxis, _in);
+    d.mesh.rotateZ(Math.random() * 6.28);
+    d.mesh.scale.setScalar(size);
+    d.mat.opacity = d.op;
+    d.mesh.visible = true;
+    d.t = 0;
+    if (window.__fx) window.__fx.decal++;
+  }
+  if (kind !== 'blood' && flPool.length) {
+    const f = flPool[flNext]; flNext = (flNext + 1) % FL_N;
+    f.mesh.position.copy(at).addScaledVector(_in, 0.05);
+    f.mesh.quaternion.copy(camera.quaternion);
+    f.mesh.scale.setScalar(metal ? 0.40 : 0.70);
+    f.mat.opacity = 1.0;
+    f.t = 0; f.mesh.visible = true;
+  }
+  const chips = metal ? 10 : kind === 'blood' ? 0 : 12;
+  for (let i = 0; i < chips; i++) emitChip(at, _in, metal);
+}
+
+/** advance every live puff and chip; called once a frame, never per impact */
+function updateImpacts(dt) {
+  for (const e of impPool) {
+    if (!e.mesh.visible) continue;
+    e.t += dt / e.life;
+    if (e.t >= 1) { e.mesh.visible = false; e.mat.opacity = 0; continue; }
+    e.mat.opacity = 0.85 * Math.pow(1 - e.t, 1.1);
+    e.mesh.scale.setScalar(e.s0 * (1 + e.t * e.grow));
+    e.mesh.quaternion.copy(camera.quaternion);
+  }
+  for (const f of flPool) {
+    if (!f.mesh.visible) continue;
+    f.t += dt / f.life;
+    if (f.t >= 1) { f.mesh.visible = false; f.mat.opacity = 0; continue; }
+    f.mat.opacity = (1 - f.t);
+    f.mesh.scale.setScalar((f.mesh.scale.x) * (1 + f.t * 0.06));
+    f.mesh.quaternion.copy(camera.quaternion);
+  }
+  for (const d of decPool) {
+    if (!d.mesh.visible) continue;
+    d.t += dt / d.life;
+    if (d.t >= 1) { d.mesh.visible = false; d.mat.opacity = 0; continue; }
+    d.mat.opacity = d.op * (d.t < 0.8 ? 1 : (1 - d.t) / 0.2);
+  }
+  if (!debris) return;
+  let live = 0;
+  for (let i = 0; i < DEB_N; i++) {
+    if (debLife[i] <= 0) continue;
+    debLife[i] -= dt;
+    const k = i * 3;
+    if (debLife[i] <= 0) { debPos[k + 1] = -999; continue; }
+    live++;
+    debVel[k + 1] -= 9.8 * dt;
+    debPos[k] += debVel[k] * dt;
+    debPos[k + 1] += debVel[k + 1] * dt;
+    debPos[k + 2] += debVel[k + 2] * dt;
+    if (debPos[k + 1] < 0.02) {          // one small bounce, then it lies down
+      debPos[k + 1] = 0.02;
+      debVel[k + 1] *= -0.26; debVel[k] *= 0.55; debVel[k + 2] *= 0.55;
+    }
+  }
+  if (live) debris.geometry.attributes.position.needsUpdate = true;
 }
 
 // ------------------------------------------------------------------ tank fx
@@ -1206,6 +1374,7 @@ async function loadWorld(kind) {
     camera.updateProjectionMatrix();
   }
   colliders.push(...world.statics);
+  state.edgeR = world.edgeR || 0;
   if (kind === 'tokyo' || kind === 'desert') { wetCity(); addRain(); }
   // the player collides with the map through the BVH collider list, so rebuild it after a swap
   if (bots) { bots.colliders = colliders; }
@@ -1613,6 +1782,8 @@ function pause() {
   $('btnSolo').onclick = () => { $('menu').classList.add('hidden'); $('hud').classList.remove('hidden'); state.phase = 'play'; state.paused = false; enterImmersive(); if (!isTouch) $('c').requestPointerLock && $('c').requestPointerLock(); };
 }
 
+/** verification hooks only: find a wall and stand in front of it (never shipped) */
+
 function setPos(x, y, z, yaw, pitch) {
   player.pos.set(x, y, z); player.yaw = yaw; player.pitch = pitch || 0;
 }
@@ -1757,7 +1928,8 @@ function shoot(now) {
     if (sfx) sfx.hit(killed);
   } else if (hits.length) {
     const h = hits[0];
-    impact(h.point, h.face ? h.face.normal : dir.clone().negate(), 'dust');
+    const wn = h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld) : dir.clone().negate();
+    impact(h.point, wn, impactKindFor(h.object));
     fireTracer(origin.clone().add(dir.clone().multiplyScalar(0.6)), h.point);
   } else {
     fireTracer(origin.clone().add(dir.clone().multiplyScalar(0.6)), origin.clone().add(dir.clone().multiplyScalar(60)));
@@ -1942,6 +2114,11 @@ function movePlayer(dt) {
   };
   tryMove('x', p.vel.x * dt);
   tryMove('z', p.vel.z * dt);
+  // the fence is the real edge; this only stops a body slipping through a seam
+  if (state.edgeR > 0) {
+    const r = Math.hypot(p.pos.x, p.pos.z);
+    if (r > state.edgeR) { p.pos.x *= state.edgeR / r; p.pos.z *= state.edgeR / r; p.vel.x *= 0.2; p.vel.z *= 0.2; }
+  }
 
   // vertical
   p.pos.y += p.vel.y * dt;
@@ -2302,6 +2479,7 @@ function loop() {
   const dt = Math.min(clock.getDelta(), 0.05);
   qualityTick();
   updateRain(dt);
+  updateImpacts(dt);
   simulate(dt);
   renderer.autoClear = true;
   renderer.render(scene, camera);

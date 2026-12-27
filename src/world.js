@@ -514,7 +514,7 @@ const PALETTE = {
   market:    { sky: 0x7a4222, fog: [0x6b3a1e, 22, 96], sun: [0xff9a4a, 2.4],  hemi: [0xd8a878, 0x3a2a1c, 0.8],  ground: 0xb08a5c, night: false, bg: 0.20, envI: 0.35, spawn: [0, 0, 30, 0] },
   port:      { sky: 0x9fb6cc, fog: [0x9db2c6, 40, 155], sun: [0xffe0bc, 3.0], hemi: [0xc4d6ea, 0x4a4030, 0.95], ground: 0x8f8f88, night: false, bg: 0.26, envI: 0.45, spawn: [0, 0, 34, 0] },
   desert:    { sky: 0xd8b98c, fog: [0xdcc39a, 40, 190], sun: [0xfff0d0, 4.4], hemi: [0xf0dcb8, 0x8a6a3c, 0.9], ground: 0xc8a878, night: false, bg: 0.28, envI: 0.5, spawn: [0, 0, 30, 0] },
-  tokyo:     { sky: 0x121a2e, fog: [0x1a2440, 30, 165], sun: [0xffd9c0, 2.0], hemi: [0x8a7ec8, 0x241a2a, 1.5], ground: 0x5a5f68, night: true,  bg: 0.16, envI: 0.42, spawn: [0, 0, 30, 0] },
+  tokyo:     { sky: 0x121a2e, fog: [0x1a2440, 7, 115], sun: [0xffd9c0, 2.0], hemi: [0x8a7ec8, 0x241a2a, 1.5], ground: 0x5a5f68, night: true,  bg: 0.16, envI: 0.42, spawn: [0, 0, 30, 0] },
   garage:    { sky: 0x0c1512, fog: [0x0e1a16, 12, 80], sun: [0xb9e6cc, 2.7], hemi: [0x3a6a56, 0x17110b, 2.4], ground: 0x787b74, night: true, bg: 0.13, envI: 0.34, spawn: [0, 0, 28, 0] },
   fort:      { sky: 0xc4d6e8, fog: [0xd6c6a4, 55, 190], sun: [0xfff4dc, 4.2], hemi: [0xd6e4f5, 0x8a6a3c, 0.85], ground: 0xd2ab7c, night: false, bg: 0.30, envI: 0.50, spawn: [0, 0, 26, 0] },
 };
@@ -565,6 +565,7 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
   const placed = [];      // cover: what the spawn should look at
   const blockers = [];    // everything solid, poles included: what the spawn must not stand in
   let forcedSpawn = null; // a map made of one downloaded model picks its own spawn by ray
+  let edgeR = 0;          // the walled edge of a fenced map, 0 when the map has none
   let cityBB = null;      // the block's footprint, for the street-spawn scan
   const box = (m, x, z, ry, size, y = 0) => {
     if (!m) return;
@@ -650,6 +651,23 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
     const cell = footprint > 160 ? 5 : 4;
     const proxy = proxyOf(bb, cell);
     if (proxy) { statics.push(proxy); try { proxy.geometry.computeBoundsTree(); } catch (e) {} }
+    // A block ends somewhere. Close the street ends with containers he can see, so the edge
+    // is a wall of freight rather than an invisible one: only where the city leaves a gap.
+    if (id === 'tokyo') {
+      const R = footprint * 0.47;
+      const rc3 = new THREE.Raycaster(); rc3.firstHitOnly = true;
+      const probe = proxy ? [proxy] : meshes;
+      let k = 0;
+      for (let a = 0; a < Math.PI * 2; a += Math.PI * 2 / 200) {
+        const x = Math.sin(a) * R, z = Math.cos(a) * R;
+        rc3.set(new THREE.Vector3(x, 1.7, z), new THREE.Vector3(-Math.sin(a), 0, -Math.cos(a)));
+        rc3.far = 10;
+        if (rc3.intersectObjects(probe, false).length) continue;   // a building already walls it
+        add(place(cont[k % 3], { x, y: 0, z, ry: a, size: CL }));
+        k++;
+      }
+      edgeR = R - 3.4;
+    }
     const colMeshes = proxy ? [proxy, g] : meshes;   // the plate is the floor under him
     if (spawnConst) { forcedSpawn = spawnConst; return c; }
     if (!measure) return c;   // city maps measure a street spawn
@@ -960,5 +978,5 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
     if (pick) spawn = [pick.x, 0, pick.z, pick.yaw];
   }
   if (!spawn) spawn = [best.x, 0, best.z, best.yaw];
-  return { statics, sun, groundMesh: g, fog, env: hdri, sky: new THREE.Color(P.sky), envI: P.envI, spawn };
+  return { statics, sun, groundMesh: g, fog, env: hdri, sky: new THREE.Color(P.sky), envI: P.envI, spawn, edgeR };
 }
