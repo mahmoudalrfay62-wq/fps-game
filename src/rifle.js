@@ -33,23 +33,31 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
 
   const mixer = new THREE.AnimationMixer(g);
   const find = n => ar.animations.find(c2 => (c2.name || '').endsWith(n));
-  const idleClip = find('Take'), shootClip = find('Shoot'), reloadClip = find('Reload');
-  const idle = idleClip ? mixer.clipAction(idleClip) : null;
+  const clips = {
+    take: find('Take'), shoot: find('Shoot'), reload: find('Reload'),
+    watch: find('Watch'), hide: find('Hide'),
+  };
+  // All five clips the GLB ships are wired. Take is the held/idle loop, Shoot and Reload are
+  // one-shots that hand back to it, Watch and Hide are exposed for the win and loss states.
+  const idle = clips.take ? mixer.clipAction(clips.take) : null;
+  if (idle) { idle.setLoop(THREE.LoopRepeat, Infinity); }
   const toIdle = () => {
     mixer.stopAllAction();
     if (!idle) return;
-    idle.reset(); idle.play(); idle.paused = true;
-    mixer.setTime(0.8333);                       // last keyframe of Take = the held pose
+    idle.reset(); idle.play();
   };
   toIdle();
-  let shootAct = null;
+  let shootAct = null, reloadAct = null;
   const oneShot = c2 => {
     if (!c2) return null;
     const a = mixer.clipAction(c2);
     a.reset(); a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; a.play();
     return a;
   };
-  mixer.addEventListener('finished', e => { if (e.action === shootAct) { shootAct = null; toIdle(); } });
+  mixer.addEventListener('finished', e => {
+    if (e.action === shootAct) { shootAct = null; toIdle(); }
+    else if (e.action === reloadAct) { reloadAct = null; toIdle(); }
+  });
 
   if (debug) {
     // where does the model actually land on screen, and does a flat material make it appear?
@@ -66,20 +74,8 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
   }
 
   // Rain on the weapon. The viewmodel is drawn in its own scene, so the world's rain never
-  // crosses it: the rifle would stay bone dry inside a storm. Two things fix that - a wet
-  // sheen on the rifle's own materials, and a thin set of streaks falling in front of the
-  // lens at the same rate as the world rain.
-  g.traverse(n => {
-    if (!n.isMesh) return;
-    for (const m of (Array.isArray(n.material) ? n.material : [n.material])) {
-      if (!m || !m.isMeshStandardMaterial) continue;
-      m.roughness = Math.min(m.roughness == null ? 0.6 : m.roughness, 0.34);
-      m.metalness = Math.max(m.metalness == null ? 0 : m.metalness, 0.28);
-      m.envMapIntensity = 1.35;
-      m.needsUpdate = true;
-    }
-  });
-  if (scene.environment && 'environmentIntensity' in scene) scene.environmentIntensity = 1.0;
+  // crosses it. It goes on as its own layer of streaks in front of the lens: the rifle's own
+  // materials are left exactly as the asset shipped them, no roughness, metalness or gloss.
   const NR = 110, LEN = new Float32Array(NR), SPD = new Float32Array(NR);
   const rp = new Float32Array(NR * 6);
   for (let i = 0; i < NR; i++) {
@@ -113,28 +109,24 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
     rGeo.attributes.position.needsUpdate = true;
   };
 
-  // The arm set. The delivered sleeves are one puffy mesh that reads as a blob and its
-  // gloves read wrong, so the arms that ship are the ready-made hands from the CC0 viewmodel
-  // already in the project (Robin Lamb, CC0), fitted around this rifle. The rifle itself is
-  // untouched: same meshes, same transform, same camera.
-  g.traverse(n => {
-    if (!n.isMesh) return;
-    const mn = (n.material && n.material.name) || '';
-    if (/sleeve|glove/i.test(mn)) n.visible = false;
-  });
-  // Arms: the delivered sleeve/glove set reads as a blob and the CC0 hands from fp-rifle.glb
-  // are a different rig that does not fit this rifle without its own hand-posing pass. Both
-  // are kept out of the frame for now rather than shipping a shape that reads wrong; the
-  // rifle itself is untouched.
-  const ARM = [];
+  // Arms and hands: the delivered asset carries its own sleeve and glove meshes on the same
+  // rig, so they show exactly as they were authored. Nothing is hidden or swapped in.
   if (/rifletune/.test(location.search)) {
-    window.__vm = vm; window.__arms = ARM; window.__BB = THREE.Box3; window.__T = THREE;
+    window.__vm = vm; window.__BB = THREE.Box3; window.__T = THREE;
   }
 
   return {
     tick: dt => { mixer.update(dt); stepRain(dt); },
-    shoot: () => { shootAct = oneShot(shootClip); },
-    reload: () => { oneShot(reloadClip); },
+    shoot: () => { shootAct = oneShot(clips.shoot); },
+    // The reload clip is 5.625 s and the game's reload window is shorter, so the clip is
+    // time-scaled to finish exactly inside it instead of being cut off halfway.
+    reload: (secs) => {
+      reloadAct = oneShot(clips.reload);
+      if (reloadAct && secs > 0.1) reloadAct.timeScale = clips.reload.duration / secs;
+    },
+    watch: () => { oneShot(clips.watch); },
+    hide: () => { oneShot(clips.hide); },
+    clips: Object.keys(clips).map(k => clips[k] && clips[k].name + ':' + clips[k].duration.toFixed(3)).filter(Boolean),
     group: vm,
   };
 }

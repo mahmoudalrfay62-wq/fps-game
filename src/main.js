@@ -1595,7 +1595,7 @@ function reload() {
   const w = W();
   if (state.reloading || state.ammo >= w.mag || state.reserve === 0) return;
   state.reloading = true;
-  if (weaponRig.userData.rifle) weaponRig.userData.rifle.reload();
+  if (weaponRig.userData.rifle) weaponRig.userData.rifle.reload(w.reload);
   $('reloadHint').classList.remove('hidden');
   if (sfx) sfx.reload();
   const wi = state.weapon;
