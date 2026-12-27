@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -63,6 +64,7 @@ export function setSpawnRing(k) {
 // but it is neither prefetched nor in the archive, so nothing may ask for it.
 const LAZY_MAPS = {
   tokyo: ['tokyoCity', 'models/map-tokyo.glb'],
+  highway: ['highwayMap', 'models/map-highway.glb'],
 };
 let lazyLoader = null;
 export function mapAssetLoaded(assets, id) {
@@ -83,7 +85,11 @@ export async function ensureMapAssets(assets, id) {
   if (!e) return;
   const [key, path] = e;
   if (assets.gltf[key]) return;
-  if (!lazyLoader) { lazyLoader = new GLTFLoader(); lazyLoader.setMeshoptDecoder(MeshoptDecoder); }
+  if (!lazyLoader) {
+    lazyLoader = new GLTFLoader();
+    lazyLoader.setMeshoptDecoder(MeshoptDecoder);
+    lazyLoader.setDRACOLoader(new DRACOLoader().setDecoderPath(A + 'lib/jsm/libs/draco/gltf/'));
+  }
   await new Promise(res => lazyLoader.load(A + path,
     g => { assets.gltf[key] = g; console.log('[t] map parsed', id); res(); },
     undefined,
@@ -505,6 +511,7 @@ export const MAPS = [
   { id: 'garage',    name: 'الموقف',         kind: 'map' },
   { id: 'desert',    name: 'المدينة الصحراوية', kind: 'map' },
   { id: 'tokyo',     name: 'طوكيو',          kind: 'map' },
+  { id: 'highway',   name: 'الطريق السريع',   kind: 'map' },
   { id: 'war',       name: 'حرب الدبابات',   kind: 'war' },
 ];
 
@@ -516,6 +523,7 @@ const PALETTE = {
   desert:    { sky: 0xd8b98c, fog: [0xdcc39a, 40, 190], sun: [0xfff0d0, 4.4], hemi: [0xf0dcb8, 0x8a6a3c, 0.9], ground: 0xc8a878, night: false, bg: 0.28, envI: 0.5, spawn: [0, 0, 30, 0] },
   tokyo:     { sky: 0x101a2b, fog: [0x17243a, 8, 112], sun: [0x8da9d8, 1.15], hemi: [0x8bb8ef, 0x101522, 1.45], ground: 0x3c4657, night: true,  bg: 0.12, envI: 0.48, spawn: [0, 0, 30, 0], sunPos: [-72, 15, -30] },
   garage:    { sky: 0x0c1512, fog: [0x0e1a16, 12, 80], sun: [0xb9e6cc, 2.7], hemi: [0x3a6a56, 0x17110b, 2.4], ground: 0x787b74, night: true, bg: 0.13, envI: 0.34, spawn: [0, 0, 28, 0] },
+  highway:   { sky: 0x9fb3c8, fog: [0x9fb3c8, 120, 520], sun: [0xfff2dc, 3.0], hemi: [0xcfe0f2, 0x4a4a44, 1.0], ground: 0x6f7276, night: false, bg: 0.30, envI: 0.50, spawn: [0, 0, 30, 0], sunPos: [-120, 95, 40] },
   fort:      { sky: 0xc4d6e8, fog: [0xd6c6a4, 55, 190], sun: [0xfff4dc, 4.2], hemi: [0xd6e4f5, 0x8a6a3c, 0.85], ground: 0xd2ab7c, night: false, bg: 0.30, envI: 0.50, spawn: [0, 0, 26, 0] },
 };
 
@@ -523,7 +531,7 @@ const PALETTE = {
 export function buildMapWorld(root, assets, renderer, quality, id) {
   const low = !!(quality && quality.low);
   // the two downloaded cities are built at real-world size, so the bot ring has to follow
-  setSpawnRing(id === 'desert' ? 131 / 80 : id === 'tokyo' ? 228 / 80 : 1);
+  setSpawnRing(id === 'desert' ? 131 / 80 : id === 'tokyo' ? 228 / 80 : id === 'highway' ? 170 / 80 : 1);
   const S = root.isScene ? root : null;
   const P = PALETTE[id] || PALETTE.market;
   const { gltf, tex, hdri } = assets;
@@ -556,7 +564,7 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
 
   // the ground has to reach the edge of the map: a 131- or 228-unit city on an 84-unit
   // plate leaves him standing on nothing at the edges
-  const G = Math.max(84, (id === 'desert' ? 131 : id === 'tokyo' ? 228 : 84) * 1.1);
+  const G = Math.max(84, (id === 'desert' ? 131 : id === 'tokyo' ? 228 : id === 'highway' ? 1010 : 84) * 1.1);
   const g = ground(G, tex, quality, P.ground);
   root.add(g); statics.push(g);
   g.children.forEach(c => { if (c.isMesh) c.raycast = () => {}; });
@@ -939,6 +947,84 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
         const glow = new THREE.PointLight(col, 5.5, 12, 2);
         glow.position.copy(sign.position); root.add(glow);
       });
+    }
+  } else if (id === 'highway') {
+    // The New York highway (99.Miles, Free Standard). It ships with no collision, no LODs and
+    // no spawn, and it is baked at scale 0.25 with its road level at y=0 and centred on X/Z.
+    // Collision here is the model itself: a BVH per mesh, 47 of them, which costs one downward
+    // ray and a handful of horizontal ones per frame. It is 112k triangles, not a 500k city,
+    // so it does not need the coarse box proxy the cities use.
+    const hw = assets.gltf.highwayMap;
+    if (hw) {
+      const c = hw.scene.clone(true);
+      const ms = [];
+      c.traverse(n => {
+        if (!n.isMesh) return;
+        n.castShadow = false; n.receiveShadow = true; n.frustumCulled = true;
+        if (n.geometry && !n.geometry.boundsTree) { try { n.geometry.computeBoundsTree(); } catch (e) {} }
+        ms.push(n);
+      });
+      add(c);
+      cityBB = new THREE.Box3().setFromObject(c);
+      // The model carries its own road, grass and water. The game's tiled ground plate is a
+      // 1010 m plane at y=0, and this model's road sits below zero, so the plate was floating
+      // above the asphalt and filling the bottom half of the frame with a flat dark surface.
+      // Park it under the water instead: it still catches a fall, but nothing draws it.
+      g.position.y = -60;
+      // The block ends where the model ends. A clamp at the real extent, not an invisible wall
+      // at 40 m: this map is 925 x 693 m and the fog reaches 520, so the far edge is mist.
+      edgeR = Math.max(120, Math.min(cityBB.max.x - cityBB.min.x, cityBB.max.z - cityBB.min.z) * 0.5 - 8);
+
+      // Spawn on the road, facing the longest clear run down it. Road level means the ray
+      // lands within a metre of y=0, which excludes the viaduct deck and every rooftop.
+      const rc = new THREE.Raycaster(); rc.firstHitOnly = true;
+      const mid = cityBB.getCenter(new THREE.Vector3());
+      const roadAt = (x, z) => {
+        rc.set(new THREE.Vector3(x, cityBB.max.y + 8, z), new THREE.Vector3(0, -1, 0));
+        rc.far = (cityBB.max.y - cityBB.min.y) + 24;
+        const h = rc.intersectObjects(ms, false);
+        return h.length ? h[0].point.y : null;
+      };
+      const sight = (x, z, ang, cap) => {
+        rc.set(new THREE.Vector3(x, 1.6, z), new THREE.Vector3(-Math.sin(ang), 0, -Math.cos(ang)));
+        rc.far = cap;
+        const h = rc.intersectObjects(ms, false);
+        return h.length ? h[0].distance : cap;
+      };
+      // standing room: a point on the road with three metres of air around him at chest height.
+      // Without this the scan happily picked a spot hard against a barrier, which is what the
+      // first still showed: a wall filling the bottom half of the frame.
+      const roomy = (x, z, y) => {
+        for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
+          rc.set(new THREE.Vector3(x, y + 1.5, z), new THREE.Vector3(Math.sin(a), 0, Math.cos(a)));
+          rc.far = 3.0;
+          if (rc.intersectObjects(ms, false).length) return false;
+        }
+        return true;
+      };
+      let pick = null;
+      const stepH = Math.max(8, Math.round(Math.max(cityBB.max.x - cityBB.min.x, cityBB.max.z - cityBB.min.z) / 26));
+      for (let x = cityBB.min.x + stepH; x <= cityBB.max.x - stepH; x += stepH) {
+        for (let z = cityBB.min.z + stepH; z <= cityBB.max.z - stepH; z += stepH) {
+          if (Math.hypot(x - mid.x, z - mid.z) > 300) continue;    // keep him inside the map
+          const fy = roadAt(x, z);
+          if (fy === null || Math.abs(fy) > 3.5) continue;         // near the road, not a tower
+          if (!roomy(x, z, fy)) continue;
+          // flat ground: a wall or a barrier top is a narrow ledge, and standing on one is what
+          // put the camera against a wall the first time
+          let flat = true;
+          for (const [dx, dz] of [[4, 0], [-4, 0], [0, 4], [0, -4]]) {
+            const ny = roadAt(x + dx, z + dz);
+            if (ny === null || Math.abs(ny - fy) > 0.6) { flat = false; break; }
+          }
+          if (!flat) continue;
+          for (let a = 0; a < Math.PI * 2; a += Math.PI / 8) {
+            const d = sight(x, z, a, 110);
+            if (!pick || d > pick.d) pick = { x, z, yaw: a, d, y: fy };
+          }
+        }
+      }
+      if (pick) forcedSpawn = [pick.x, pick.y + 0.05, pick.z, pick.yaw];   // on the road, not at y=0
     }
   }
 

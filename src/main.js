@@ -1657,7 +1657,7 @@ function tankDeath() {
 }
 
 function resetPlayer() {
-  const sp = (world && world.spawn) ? new THREE.Vector3(world.spawn[0], 0, world.spawn[2]) : SPAWNS[0].clone();
+  const sp = (world && world.spawn) ? new THREE.Vector3(world.spawn[0], world.spawn[1] || 0, world.spawn[2]) : SPAWNS[0].clone();
   const sy = (world && world.spawn && world.spawn.length > 3) ? world.spawn[3] : Math.PI;
   player = {
     pos: sp.clone(), vel: new THREE.Vector3(),
@@ -2442,7 +2442,8 @@ function movePlayer(dt) {
   const groundRay = new THREE.Raycaster(new THREE.Vector3(p.pos.x, p.pos.y + 2.2, p.pos.z), new THREE.Vector3(0, -1, 0), 0, 6);
   groundRay.firstHitOnly = true;
   const gh = groundRay.intersectObjects(colliders, false);
-  const floorY = gh.length ? gh[0].point.y : 0;
+  // no floor under him at all: the river under the viaduct, or past the edge of a big map
+  const floorY = gh.length ? gh[0].point.y : -60;
   if (p.pos.y <= floorY + 0.02) {
     if (!p.onGround && p.vel.y < -3.5) {
       p.dipV -= Math.min(9, -p.vel.y) * 0.075;   // landing dip
@@ -2452,6 +2453,8 @@ function movePlayer(dt) {
     p.pos.y = floorY; p.vel.y = 0; p.onGround = true;
   }
   else p.onGround = false;
+  // fell off the map: put him back at the spawn instead of dropping him into the void
+  if (p.pos.y < -40) { resetPlayer(); return; }
 
   // head room when crouching
   p.eye += (st.eye - p.eye) * Math.min(1, dt * 11);
