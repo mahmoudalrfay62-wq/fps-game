@@ -2,10 +2,13 @@
 // guest loads it from this cache, not from the network.
 // BUILD is rewritten by tools/build.sh on every build, so a new publish always gets a
 // fresh cache and the old one is deleted on activate. Never ship this file with a stale BUILD.
-const BUILD = '20261227-193114';
+const BUILD = '20261227-193832';
 const CACHE = 'dust-fps-' + BUILD;
 const CORE = ['./', './index.html', './src/style.css', './src/main.js', './src/world.js',
   './src/bots.js', './src/sfx.js', './src/net.js', './src/rtc.js', './src/tanks.js',
+  // every module main.js imports has to be in here too: on a hotspot with no network the page
+  // loads from this cache, and a module that was never precached cannot be fetched at all
+  './src/rifle.js', './src/rig.js', './src/loco.js', './src/motion.js',
   './assets/lib/qr/qrcode.js', './assets/lib/qr/jsQR.js',
   // war mode: a phone that has never played online still needs the tanks and the flags cached
   './assets/models/tank-leopard.glb', './assets/models/tank-b.glb',
