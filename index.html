@@ -30,15 +30,7 @@
 
   <div id="killfeed"></div>
 
-  <div id="crosshair"><svg viewBox="0 0 48 48" aria-hidden="true">
-    <g fill="none" stroke="#eef3f7" stroke-width="1.7" stroke-linecap="round">
-      <path d="M5 24 H19"/><path d="M29 24 H43"/><path d="M24 5 V19"/><path d="M24 29 V43"/>
-    </g>
-    <g fill="#eef3f7">
-      <path d="M19 20.9 L23.4 24 L19 27.1 Z"/><path d="M29 20.9 L24.6 24 L29 27.1 Z"/>
-      <path d="M20.9 19 L24 23.4 L27.1 19 Z"/><path d="M20.9 29 L24 24.6 L27.1 29 Z"/>
-    </g>
-  </svg></div>
+  <div id="crosshair"><img id="chImg" src="./assets/ui/crosshair/crosshair-026.png" alt=""></div>
   <div id="hitmarker"><img src="./assets/ui/crosshair/crosshair-036.png" alt=""></div>
 
   <div id="bottomLeft">
@@ -88,22 +80,22 @@
 <div id="menu">
   <div id="menuBg"></div>
   <canvas id="charPreview" width="300" height="700"></canvas>
-  <div class="menuWrap">
-    <div class="brand">
-      <h1>DUST<span>.</span></h1>
-      <p class="tag">شوتر منظور أول — ساحة حاويات</p>
+  <div class="menuCard">
+    <h1>DUST<span>.</span></h1>
+    <p class="tag">شوتر منظور أول — ساحة حاويات</p>
+    <button id="btnSolo" class="big">العب لوحدك مع البوتات</button>
+    <button id="btnWar" class="big war">حرب دبابات — مصر × الأرجنتين</button>
+    <div class="roomsHead"><span>اختار الماب</span></div>
+    <div id="mapPick"></div>
+    <div class="roomsHead">
+      <span>أو ادخل غرفة مفتوحة مع صاحبك</span>
+      <button id="btnRefresh" class="mini">تحديث</button>
     </div>
-    <nav class="menuList" id="menuList">
-      <button class="row" id="btnSolo"><i class="bar"></i><span class="txt"><span class="lbl">العب لوحدك مع البوتات</span><span class="cap">SOLO — BOTS</span></span><i class="u"></i></button>
-      <button class="row" id="btnWar"><i class="bar"></i><span class="txt"><span class="lbl">حرب دبابات — مصر × الأرجنتين</span><span class="cap">WAR — EGYPT × ARGENTINA</span></span><i class="u"></i></button>
-      <button class="row" id="btnMap"><i class="bar"></i><span class="txt"><span class="lbl">الماب <b id="mapName">طوكيو</b></span><span class="cap">MAP</span></span><span class="chev">‹</span><i class="u"></i></button>
-      <button class="row" id="btnHost"><i class="bar"></i><span class="txt"><span class="lbl">افتح غرفة جديدة</span><span class="cap">HOST ROOM</span></span><i class="u"></i></button>
-      <button class="row" id="btnLanHost"><i class="bar"></i><span class="txt"><span class="lbl">استضافة على الهوت سبوت</span><span class="cap">HOTSPOT HOST</span></span><i class="u"></i></button>
-      <button class="row" id="btnLanJoin"><i class="bar"></i><span class="txt"><span class="lbl">انضمام بكود</span><span class="cap">JOIN WITH CODE</span></span><i class="u"></i></button>
-    </nav>
-    <div id="rooms"></div>
-    <div id="mapPick" class="hidden"></div>
-    <button id="btnRefresh" class="mini hidden">تحديث</button>
+    <div id="rooms"><div class="roomEmpty">بنحمّل…</div></div>
+    <button id="btnHost" class="ghost">افتح غرفة جديدة</button>
+    <div class="roomsHead"><span>أو على نفس الشبكة بدون إنترنت (هوت سبوت)</span></div>
+    <button id="btnLanHost" class="ghost">استضافة على الهوت سبوت</button>
+    <button id="btnLanJoin" class="ghost">انضمام بكود</button>
     <div id="lanBox" class="hidden">
       <div id="lanStep" class="lanStep"></div>
       <div id="lanQR"></div>
@@ -116,6 +108,11 @@
       </div>
       <div id="lanStat" class="netstat"></div>
     </div>
+    <div class="controls">
+      <div><b>WASD</b> حركة</div><div><b>Shift</b> جري</div><div><b>Space</b> نط</div>
+      <div><b>C</b> انخفاض</div><div><b>R</b> تعبئة</div><div><b>1 / 2</b> تبديل سلاح</div>
+      <div><b>Click</b> ضرب</div><div><b>Esc</b> خروج</div>
+    </div>
     <div id="netStat" class="netstat"></div>
     <div id="scanOv" class="hidden">
       <video id="scanVid" playsinline muted></video>
@@ -123,7 +120,6 @@
       <button id="scanCancel" class="mini">إلغاء</button>
     </div>
   </div>
-  <div class="hairline"><span>اختر من القائمة · ESC للخروج</span></div>
 </div>
 
 <!-- ======================= END SCREEN ======================= -->

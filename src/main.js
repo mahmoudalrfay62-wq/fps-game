@@ -1803,17 +1803,6 @@ function wireUI() {
       mp.appendChild(b);
     }
   }
-  // CoD-style list: one selected row, driven by pointer, touch and keyboard focus.
-  const rows = Array.from(document.querySelectorAll('#menuList .row'));
-  const setSel = i => rows.forEach((r, k) => r.classList.toggle('sel', k === i));
-  rows.forEach((r, i) => {
-    r.addEventListener('pointerenter', () => setSel(i));
-    r.addEventListener('focus', () => setSel(i));
-    r.addEventListener('touchstart', () => setSel(i), { passive: true });
-  });
-  setSel(0);
-  const bm = $('btnMap');
-  if (bm) bm.onclick = () => { setSel(2); startMatch('solo', false, 'tokyo'); };
   $('btnHost').onclick = () => hostRoom();
   $('btnAgain').onclick = () => { $('endScreen').classList.add('hidden'); resetMatch(); startMatch('solo'); };
   $('btnRefresh').onclick = () => refreshRooms();
