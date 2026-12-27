@@ -36,7 +36,11 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
   // The two reference points, measured off the Call of Duty Mobile stills in NDC: muzzle
   // (0.19, 0.40), rear sight (0.46, -0.22). Both land within 0.00 of that in the render.
   const VM_LAND = { s: 0.044112, p: [1.7199, -0.3872, -1.3533], q: [-0.5899, 0.7771, 0.2193, 0.0045] };
-  const VM_PORT = { s: 0.044112, p: [1.4670, -0.4433, -1.2635], q: [-0.5811, 0.7883, 0.1994, 0.0333] };
+  const VM_PORT = { s: 0.02757, p: [1.0043, 0.0237, -2.2086], q: [-0.552, 0.5879, 0.5437, 0.2325] };
+  // aim down the sights: its own pose, solved so the rear sight sits dead in the middle of the
+  // frame and the bore runs down the crosshair, upright (no hip cant) at the same near plane.
+  const VM_ADS_LAND = { s: 0.044112, p: [0, -1.4652, -1.1705], q: [-0.0056, 0.9929, 0.1073, -0.0517] };
+  const VM_ADS_PORT = { s: 0.02757, p: [0, -0.8898, -2.145], q: [-0.0083, 0.9859, 0.1591, -0.0513] };
   const VM_SCALE = VM_LAND.s, VM_POS = VM_LAND.p, VM_QUAT = VM_LAND.q;
   const vm = new THREE.Group();
   vm.scale.setScalar(VM_SCALE);
@@ -65,10 +69,12 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
     // with the portrait aspect, which keeps the weapon in frame instead of off the right edge.
     setAspect: a => {
       const t = (a >= 1) ? VM_LAND : VM_PORT;
+      const ad = (a >= 1) ? VM_ADS_LAND : VM_ADS_PORT;
       vm.position.set(t.p[0], t.p[1], t.p[2]);
       vm.quaternion.set(t.q[0], t.q[1], t.q[2], t.q[3]);
       vm.scale.setScalar(t.s);
       if (vm.userData.home) { vm.userData.home.p.copy(vm.position); vm.userData.home.r.copy(vm.rotation); }
+      vm.userData.ads = { p: new THREE.Vector3(ad.p[0], ad.p[1], ad.p[2]), q: new THREE.Quaternion(ad.q[0], ad.q[1], ad.q[2], ad.q[3]) };
     },
     group: vm,
     clips: [],

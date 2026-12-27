@@ -1974,6 +1974,8 @@ function pause() {
       mainAspect: +camera.aspect.toFixed(4), rigPos: num(weaponRig.position.toArray()), rigRot: num([weaponRig.rotation.x, weaponRig.rotation.y, weaponRig.rotation.z]), nodes: out };
   };
 
+  window.__aim = on => { aimHeld = !!on; return aimHeld; };
+
 /** verification hooks only: find a wall and stand in front of it (never shipped) */
 
 if (false) {  // verification hooks disabled for shipping
@@ -2539,13 +2541,14 @@ function updateWeapon(dt) {
   ud2.aimAmt = (ud2.aimAmt || 0) + ((aimHeld ? 1 : 0) - (ud2.aimAmt || 0)) * Math.min(1, dt * 13);
   const aa = ud2.aimAmt;
   if (aa > 0.001) {
-    const ax = 0.0, ay = -0.128, az = base.z + 0.10;
-    h.position.x += (ax - h.position.x) * aa;
-    h.position.y += (ay - h.position.y) * aa;
-    h.position.z += (az - h.position.z) * aa;
-    h.rotation.x *= 1 - aa * 0.88;
-    h.rotation.y *= 1 - aa * 0.88;
-    h.rotation.z *= 1 - aa * 0.88;
+    // The rifle carries its own solved aim pose (rear sight in the middle of the frame, bore down
+    // the crosshair). Blend the viewmodel to it; do not recentre the holder, or the hip pose is
+    // added on top and the gun stays off to the right of the scope.
+    const ads = rv && rv.userData.ads;
+    if (ads) {
+      rv.position.lerp(ads.p, aa);
+      rv.quaternion.slerp(ads.q, aa);
+    }
   }
   // The scope mask belongs to the sniper only. Every other weapon gets the sight picture:
   // a thin ring, a soft edge darkening and one crisp reticle at the centre.
