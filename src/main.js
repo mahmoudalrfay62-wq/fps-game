@@ -1,6 +1,6 @@
 // main.js — game loop, player, weapon, HUD wiring.
 import * as THREE from 'three';
-import { loadAssets, buildWorld, buildWarWorld, buildMapWorld, MAPS, SPAWNS, mapAssetLoaded, ensureMapAssets, prefetchMapFiles } from './world.js';
+import { loadAssets, buildWorld, buildWarWorld, buildMapWorld, MAPS, SPAWNS, mapAssetLoaded, ensureMapAssets, prefetchMapFiles, cachedSpawn } from './world.js';
 import { findBone, isMixamo, clipBelow } from './rig.js';
 import { War, Tank, TANK } from './tanks.js';
 import { Bots } from './bots.js';
@@ -1660,8 +1660,37 @@ function tankDeath() {
 }
 
 function resetPlayer() {
-  const sp = (world && world.spawn) ? new THREE.Vector3(world.spawn[0], world.spawn[1] || 0, world.spawn[2]) : SPAWNS[0].clone();
-  const sy = (world && world.spawn && world.spawn.length > 3) ? world.spawn[3] : Math.PI;
+  // prefer the spawn a build with the map's model actually verified: a city map can be built
+  // before its download lands, and that build's spawn can sit inside a building
+  const cached = cachedSpawn(state.map);
+  const src = cached || (world && world.spawn) || null;
+  let sp = src ? new THREE.Vector3(src[0], src[1] || 0, src[2]) : SPAWNS[0].clone();
+  const sy = (src && src.length > 3) ? src[3] : Math.PI;
+  // Never start inside geometry. This runs on every respawn as well as the first spawn, against
+  // the same collider list the movement code uses, and it does not trust the map's spawn point:
+  // Tokyo was handing out a point 0.23 m from a building's collision box, which is what "the
+  // respawn puts me inside the houses" is.
+  if (colliders && colliders.length) {
+    const rc0 = new THREE.Raycaster(); rc0.firstHitOnly = true;
+    const clearAt = (x, z) => {
+      for (let a = 0; a < Math.PI * 2; a += Math.PI / 8) {
+        rc0.set(new THREE.Vector3(x, sp.y + 0.95, z), new THREE.Vector3(Math.sin(a), 0, Math.cos(a)));
+        rc0.far = 1.3;
+        if (rc0.intersectObjects(colliders, false).length) return false;
+      }
+      return true;
+    };
+    if (!clearAt(sp.x, sp.z)) {
+      let fixed = null;
+      for (let r = 1.2; r <= 18 && !fixed; r += 1.2) {
+        for (let a = 0; a < Math.PI * 2; a += Math.PI / 12) {
+          const x = sp.x + Math.sin(a) * r, z = sp.z + Math.cos(a) * r;
+          if (clearAt(x, z)) { fixed = [x, sp.y, z]; break; }
+        }
+      }
+      if (fixed) sp = new THREE.Vector3(fixed[0], fixed[1], fixed[2]);
+    }
+  }
   player = {
     pos: sp.clone(), vel: new THREE.Vector3(),
     yaw: sy, pitch: 0, onGround: true, crouch: false, sprinting: false,
@@ -2022,6 +2051,26 @@ function pause() {
   };
 
   window.__aim = on => { aimHeld = !!on; return aimHeld; };
+  // spawn sanity probe: is the player standing inside geometry? eight horizontal rays at chest
+  // height plus one down and one up, against the same collider list the movement code uses.
+  window.__spawnprobe = () => {
+    if (!player) return null;
+    const rc = new THREE.Raycaster();
+    rc.firstHitOnly = true;
+    const o = new THREE.Vector3(player.pos.x, player.pos.y + 0.95, player.pos.z);
+    const hits = {};
+    for (const [name, d] of [['f', [0,0,-1]], ['b', [0,0,1]], ['l', [-1,0,0]], ['r', [1,0,0]], ['fl', [0.7,0,-0.7]], ['fr', [0.7,0,0.7]], ['bl', [-0.7,0,0.7]], ['br', [-0.7,0,-0.7]]]) {
+      rc.set(o, new THREE.Vector3(d[0], d[1], d[2]).normalize()); rc.far = 1.0;
+      const h = rc.intersectObjects(colliders, false);
+      hits[name] = h.length ? (+h[0].distance.toFixed(2) + ':' + (h[0].object.name || h[0].object.type)) : null;
+    }
+    rc.set(o, new THREE.Vector3(0, -1, 0)); rc.far = 3;
+    const dn = rc.intersectObjects(colliders, false);
+    rc.set(o, new THREE.Vector3(0, 1, 0)); rc.far = 3;
+    const up = rc.intersectObjects(colliders, false);
+    const inside = Object.values(hits).filter(v => v !== null).length;
+    return { pos: [+player.pos.x.toFixed(2), +player.pos.y.toFixed(2), +player.pos.z.toFixed(2)], hits, inside, down: dn.length ? +dn[0].distance.toFixed(2) : null, up: up.length ? +up[0].distance.toFixed(2) : null };
+  };
   window.__probe = () => ({
     map: state.map,
     p: [+player.pos.x.toFixed(2), +player.pos.y.toFixed(2), +player.pos.z.toFixed(2)],

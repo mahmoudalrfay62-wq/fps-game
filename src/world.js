@@ -207,6 +207,13 @@ function ground(size, tex, quality, tint = 0xa8a49e) {
 // and nothing per frame. Shadows alone still leave props looking pasted on, and a screen-space AO
 // pass is not something a Galaxy S8 can pay for. The decal uses a downloaded particle texture
 // (dust_01.png) tinted black, so the shape is authored, not generated.
+// One validated spawn per map id. A city map can be built before its downloaded model is in
+// memory, and that build cannot run the street scan, so it hands out a fallback point that can
+// sit inside a building. The cache only ever stores a spawn from a build that had the model, so
+// the player is placed from the same point the spawn scan actually verified.
+const MAP_SPAWN = {};
+export function cachedSpawn(id) { return MAP_SPAWN[id] || null; }
+
 let contactTex = null;
 function bakeContactShadows(root, statics, opacity = 0.42) {
   if (!contactTex) {
@@ -618,6 +625,7 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
   let forcedSpawn = null; // a map made of one downloaded model picks its own spawn by ray
   let edgeR = 0;          // the walled edge of a fenced map, 0 when the map has none
   let cityBB = null;      // the block's footprint, for the street-spawn scan
+  let proxyCells = [];    // solid proxy cells, for a containment test the raycast cannot do
   const box = (m, x, z, ry, size, y = 0) => {
     if (!m) return;
     blockers.push([x, z]);
@@ -659,9 +667,11 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
           if (!h.length) continue;
           const y = h[0].point.y;
           if (y < 1.2) continue;                       // street, walkable
-          const g2 = new THREE.BoxGeometry(cell, Math.max(1.4, y), cell);
-          g2.translate(x, Math.max(1.4, y) * 0.5, z);
+          const hh = Math.max(1.4, y);
+          const g2 = new THREE.BoxGeometry(cell, hh, cell);
+          g2.translate(x, hh * 0.5, z);
           geos.push(g2);
+          proxyCells.push({ x, z, half: cell * 0.5, top: hh });
         }
       }
       if (!geos.length) return null;
@@ -1132,6 +1142,9 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
       for (let z = cityBB.min.z + 6; z <= cityBB.max.z - 6; z += stepG) {
         const fy = downY(x, z);
         if (fy === null || Math.abs(fy) > 0.8) continue;      // street level only, never a roof
+        // the edge clamp runs every frame and pulls anything outside edgeR back toward the
+        // centre, so a spawn out there is silently dragged into whatever is on that line
+        if (edgeR > 0 && Math.hypot(x, z) > edgeR - 4) continue;
         if (!roomy(x, z)) continue;
         for (let a = 0; a < Math.PI * 2; a += Math.PI / 12) {
           const d = sight(x, z, a, 46);
@@ -1142,5 +1155,44 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
     if (pick) spawn = [pick.x, 0, pick.z, pick.yaw];
   }
   if (!spawn) spawn = [best.x, 0, best.z, best.yaw];
+  // Final check against the same collider list the player will walk into. Tokyo was spawning
+  // with three of eight chest-height rays already inside geometry, which is what "respawn puts
+  // me inside the houses" looks like: the street scan judged the point by sight lines and floor
+  // height, and never asked whether the player capsule itself had room.
+  {
+    const rcS = new THREE.Raycaster(); rcS.firstHitOnly = true;
+    // inside a proxy box: a ray from within a front-faced box never reports a hit, so the box
+    // list is tested directly instead
+    const insideBox = (x, z) => proxyCells.some(c => Math.abs(x - c.x) <= c.half && Math.abs(z - c.z) <= c.half);
+    const blockedAt = (x, z) => {
+      if (insideBox(x, z)) return true;
+      for (let a = 0; a < Math.PI * 2; a += Math.PI / 8) {
+        rcS.set(new THREE.Vector3(x, 0.95, z), new THREE.Vector3(Math.sin(a), 0, Math.cos(a)));
+        rcS.far = 1.6;
+        if (rcS.intersectObjects(statics, false).length) return true;
+      }
+      return false;
+    };
+    if (blockedAt(spawn[0], spawn[2])) {
+      let fixed = null;
+      for (let r = 1.2; r <= 16 && !fixed; r += 1.2) {
+        for (let a = 0; a < Math.PI * 2; a += Math.PI / 12) {
+          const x = spawn[0] + Math.sin(a) * r, z = spawn[2] + Math.cos(a) * r;
+          if (!blockedAt(x, z)) { fixed = [x, spawn[1] || 0, z, spawn[3]]; break; }
+        }
+      }
+      if (fixed) spawn = fixed;
+    }
+    // last resort: keep the final spawn inside the clamp
+    if (edgeR > 0) {
+      const rr = Math.hypot(spawn[0], spawn[2]);
+      if (rr > edgeR - 2) {
+        const k = (edgeR - 2) / rr;
+        spawn = [spawn[0] * k, spawn[1] || 0, spawn[2] * k, spawn[3]];
+      }
+    }
+  }
+  // only cache a spawn from a build that actually had the map's model in memory
+  if (spawn && (!LAZY_MAPS[id] || mapAssetLoaded(assets, id))) MAP_SPAWN[id] = spawn.slice();
   return { statics, sun, groundMesh: g, fog, env: hdri, sky: new THREE.Color(P.sky), envI: P.envI, spawn, edgeR };
 }
