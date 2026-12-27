@@ -78,6 +78,103 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
     },
     group: vm,
     clips: [],
+    // Closed-form hip hold at a chosen eye-to-weapon distance. Everything here is done in WORLD
+    // space: this file keeps the weapon body in a quantized mesh space that is not the joint space,
+    // so any local-space anchor is a lie. The two targets are measured off Mahmoud's own reference
+    // image, not estimated.
+    fit: (D, ta, tb, fov, aspect) => {
+      const wc = window.__wcam && window.__wcam();
+      if (!wc) return { err: 'no cam' };
+      let root = vm; while (root.parent) root = root.parent;
+      root.updateMatrixWorld(true); wc.updateMatrixWorld(true);
+      // The two anchors are taken once, in the body mesh's OWN local space, then re-derived through
+      // its live matrix each call: the group's transform changes every call, so any world-space
+      // cache would feed the previous fit back into the next one.
+      let a1 = null, a2 = null, dp = 0, body = null;
+      const v = new THREE.Vector3();
+      const fit = vm.userData.fitAnchors;
+      if (fit) {
+        body = fit.mesh;
+        a1 = fit.a1.clone().applyMatrix4(body.matrixWorld);
+        a2 = fit.a2.clone().applyMatrix4(body.matrixWorld);
+        dp = a1.distanceTo(a2);
+      } else {
+        const cands = [];
+        vm.traverse(o => {
+          if (!o.isMesh || !o.geometry || !o.geometry.attributes.position) return;
+          const n = o.geometry.attributes.position.count;
+          if (n < 200) return;
+          o.geometry.computeBoundingBox();
+          const dg = o.geometry.boundingBox.getSize(new THREE.Vector3()).length() * o.matrixWorld.getMaxScaleOnAxis();
+          cands.push([dg, o]);
+        });
+        cands.sort((a, b) => b[0] - a[0]);
+        for (const [, o] of cands) {
+          const posAttr = o.geometry.attributes.position;
+          const c = new THREE.Vector3();
+          const pts = [];
+          for (let i = 0; i < posAttr.count; i++) {
+            v.fromBufferAttribute(posAttr, i);
+            pts.push(v.clone()); c.add(v);
+          }
+          c.multiplyScalar(1 / pts.length);
+          let b1 = pts[0], b2 = pts[0], d1 = -1, d2 = -1;
+          for (const q of pts) {
+            const d = q.distanceTo(c);
+            if (d > d1) { d2 = d1; b2 = b1; d1 = d; b1 = q; } else if (d > d2) { d2 = d; b2 = q; }
+          }
+          const dd = b1.distanceTo(b2);
+          if (dd > 1e-3) {
+            body = o;
+            vm.userData.fitAnchors = { mesh: o, a1: b1.clone(), a2: b2.clone() };
+            a1 = b1.clone().applyMatrix4(o.matrixWorld);
+            a2 = b2.clone().applyMatrix4(o.matrixWorld);
+            dp = dd * o.matrixWorld.getMaxScaleOnAxis();
+            break;
+          }
+        }
+      }
+      if (!a1) return { err: 'no body' };
+      // world-space basis of the weapon camera
+      const e = wc.matrixWorld.elements;
+      const cPos = new THREE.Vector3(e[12], e[13], e[14]);
+      const right = new THREE.Vector3(e[0], e[1], e[2]).normalize();
+      const up = new THREE.Vector3(e[4], e[5], e[6]).normalize();
+      const fwd = new THREE.Vector3(-e[8], -e[9], -e[10]).normalize();
+      const tanHalf = Math.tan(fov * Math.PI / 360);
+      const un = (x, y) => cPos.clone()
+        .addScaledVector(right, x * D * tanHalf * aspect)
+        .addScaledVector(up, y * D * tanHalf)
+        .addScaledVector(fwd, D);
+      const qB = un(ta[0], ta[1]), qM = un(tb[0], tb[1]);
+      const dq = qB.distanceTo(qM);
+      const sc = dq / dp;
+      const rMin = new THREE.Quaternion().setFromUnitVectors(
+        a2.clone().sub(a1).normalize(), qM.clone().sub(qB).normalize());
+      const baseQ = (vm.userData.solve && vm.userData.solve.quat) || vm.quaternion.toArray();
+      const R0 = new THREE.Quaternion(baseQ[0], baseQ[1], baseQ[2], baseQ[3]);
+      // keep the pose's own roll about the anchor axis: strip rMin from the current world rotation
+      const curW = new THREE.Quaternion(); vm.getWorldQuaternion(curW);
+      const delta = curW.clone().multiply(rMin.clone().invert());
+      const n = qM.clone().sub(qB).normalize();
+      const dot = delta.x * n.x + delta.y * n.y + delta.z * n.z;
+      const twist = new THREE.Quaternion(n.x * dot, n.y * dot, n.z * dot, delta.w).normalize();
+      const R = twist.clone().multiply(rMin);
+      const tW = qB.clone().sub(a1.clone().multiplyScalar(sc).applyQuaternion(R));
+      // world -> vm's parent space
+      const P = vm.parent;
+      const pm = P.matrixWorld.clone();
+      const pq = new THREE.Quaternion(); const ps = new THREE.Vector3(); const pp = new THREE.Vector3();
+      pm.decompose(pp, pq, ps);
+      const pqInv = pq.clone().invert();
+      const localPos = tW.clone().sub(pp).applyQuaternion(pqInv).divide(ps);
+      const localQ = pqInv.clone().multiply(R);
+      const localS = sc / ps.x;
+      vm.position.copy(localPos); vm.quaternion.copy(localQ); vm.scale.setScalar(localS);
+      vm.updateMatrixWorld(true);
+      const chk = [a1, a2].map(a => { const w = a.clone().multiplyScalar(localS).applyQuaternion(R).add(tW); const q = w.clone().project(wc); return [+q.x.toFixed(3), +q.y.toFixed(3), +q.z.toFixed(3)]; });
+      return { D, s: +localS.toFixed(5), dp: +dp.toFixed(4), mesh: body.name.slice(0, 16), chk };
+    },
     tick: dt => { if (live) live.tick(dt); },
     shoot: () => { if (live) live.shoot(); },
     reload: secs => { if (live) live.reload(secs); },
@@ -92,6 +189,7 @@ export function attachRifle({ rig, scene, assets, holders, skelClone, debug }) {
     if (debug) console.log('[vm] ready', api.clips);
   }, undefined, err => { console.error('[vm] load failed', err); });
 
+  if (typeof window !== 'undefined') { window.__rifleApi = api; window.__THREE = THREE; window.__vmgroup = vm; }
   return api;
 }
 

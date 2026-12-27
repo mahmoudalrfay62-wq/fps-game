@@ -1551,6 +1551,8 @@ async function loadWorld(kind) {
   }
   colliders.push(...world.statics);
   state.edgeR = world.edgeR || 0;
+  state.spawnNote = world.spawnNote || null;
+  state.spawnTop = world.spawnTop || null;
   if (kind === 'tokyo' || kind === 'desert') { wetCity(); wetGround(world.groundMesh); addRain(); }
   // the player collides with the map through the BVH collider list, so rebuild it after a swap
   if (bots) { bots.colliders = colliders; }
@@ -2037,6 +2039,7 @@ function pause() {
   $('btnSolo').onclick = () => { $('menu').classList.add('hidden'); $('hud').classList.remove('hidden'); state.phase = 'play'; state.paused = false; enterImmersive(); if (!isTouch) $('c').requestPointerLock && $('c').requestPointerLock(); };
 }
 
+  window.__wcam = () => weaponCam;
   window.__vm = () => {
     const num = a => Array.isArray(a) ? a.map(v => +(+v).toFixed(4)) : null;
     const out = [];
@@ -2053,6 +2056,31 @@ function pause() {
   window.__aim = on => { aimHeld = !!on; return aimHeld; };
   // spawn sanity probe: is the player standing inside geometry? eight horizontal rays at chest
   // height plus one down and one up, against the same collider list the movement code uses.
+  // chest-height clearance, the way an open street is judged: 16 directions plus the view forward
+  window.__clearprobe = () => {
+    if (!player) return null;
+    const rc = new THREE.Raycaster(); rc.firstHitOnly = true;
+    const o = new THREE.Vector3(player.pos.x, player.pos.y + 1.45, player.pos.z);
+    const dirs = [];
+    let min = 1e9;
+    for (let a = 0; a < Math.PI * 2; a += Math.PI / 8) {
+      rc.set(o, new THREE.Vector3(Math.sin(a), 0, Math.cos(a))); rc.far = 45;
+      const h = rc.intersectObjects(colliders, false);
+      const d = h.length ? h[0].distance : 45;
+      if (d < min) min = d;
+      dirs.push(+d.toFixed(1));
+    }
+    const yaw = player.yaw || 0;
+    rc.set(o, new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw))); rc.far = 45;
+    const hf = rc.intersectObjects(colliders, false);
+    return {
+      pos: [+player.pos.x.toFixed(2), +player.pos.y.toFixed(2), +player.pos.z.toFixed(2)],
+      yaw: +yaw.toFixed(3), min: +min.toFixed(2), dirs,
+      forward: hf.length ? +hf[0].distance.toFixed(2) : 45,
+      forwardName: hf.length ? (hf[0].object.name || hf[0].object.type) : null,
+      note: state.spawnNote || null, top: state.spawnTop || null,
+    };
+  };
   window.__spawnprobe = () => {
     if (!player) return null;
     const rc = new THREE.Raycaster();

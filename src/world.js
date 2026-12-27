@@ -623,6 +623,8 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
   const placed = [];      // cover: what the spawn should look at
   const blockers = [];    // everything solid, poles included: what the spawn must not stand in
   let forcedSpawn = null; // a map made of one downloaded model picks its own spawn by ray
+  let SPAWN_NOTE = '';
+  let SPAWN_TOP = [];
   let edgeR = 0;          // the walled edge of a fenced map, 0 when the map has none
   let cityBB = null;      // the block's footprint, for the street-spawn scan
   let proxyCells = [];    // solid proxy cells, for a containment test the raycast cannot do
@@ -1136,22 +1138,84 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
       const h = rcs.intersectObjects(colM, false);
       return h.length ? h[0].distance : cap;
     };
-    let pick = null;
-    const stepG = Math.max(5, Math.round(Math.max(cityBB.max.x - cityBB.min.x, cityBB.max.z - cityBB.min.z) / 40));
+    // An open street, not merely a point outside geometry. The old scan asked for 2.2 m of room
+    // and then picked the longest sight line, so a gap between two buildings won on sight length
+    // while the player stood in a corridor with walls on both sides. The bar now is a wide clear
+    // circle at chest height plus a long view down the street, relaxed in a fixed order.
+    const CHEST = 1.45;
+    const insideCell = (x, z) => proxyCells.some(c => Math.abs(x - c.x) <= c.half + 0.6 && Math.abs(z - c.z) <= c.half + 0.6);
+    const nearCell = (x, z) => {
+      let m = 1e9;
+      for (const c of proxyCells) {
+        const dx = Math.max(0, Math.abs(x - c.x) - c.half), dz = Math.max(0, Math.abs(z - c.z) - c.half);
+        const d = Math.hypot(dx, dz);
+        if (d < m) m = d;
+      }
+      return m;
+    };
+    const rayHit = (x, z, dx, dz, cap) => {
+      rcs.set(new THREE.Vector3(x, CHEST, z), new THREE.Vector3(dx, 0, dz).normalize());
+      rcs.far = cap; rcs.firstHitOnly = true;
+      const h = rcs.intersectObjects(statics, false);
+      return h.length ? h[0].distance : cap;
+    };
+    const clear8 = (x, z, cap) => {
+      let m = cap;
+      for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
+        const d = rayHit(x, z, Math.sin(a), Math.cos(a), cap);
+        if (d < m) m = d;
+      }
+      return m;
+    };
+    const bestYaw = (x, z, cap) => {
+      let by = 0, bd = -1;
+      for (let a = 0; a < Math.PI * 2; a += Math.PI / 24) {
+        const d = rayHit(x, z, -Math.sin(a), -Math.cos(a), cap);
+        if (d > bd) { bd = d; by = a; }
+      }
+      return { yaw: by, d: bd };
+    };
+    // candidates, measured once each in grid order: clear circle at chest height and the best
+    // street view out of the point. Grid order matters: the first point that reaches the best
+    // score wins, so the pick is stable from run to run.
+    const cands = [];
+    const stepG = Math.max(4, Math.round(Math.max(cityBB.max.x - cityBB.min.x, cityBB.max.z - cityBB.min.z) / 60));
     for (let x = cityBB.min.x + 6; x <= cityBB.max.x - 6; x += stepG) {
       for (let z = cityBB.min.z + 6; z <= cityBB.max.z - 6; z += stepG) {
+        if (edgeR > 0 && Math.hypot(x, z) > edgeR - 6) continue;
+        if (insideCell(x, z)) continue;
+        if (nearCell(x, z) < 4.5) continue;                    // cheap reject before any ray
         const fy = downY(x, z);
-        if (fy === null || Math.abs(fy) > 0.8) continue;      // street level only, never a roof
-        // the edge clamp runs every frame and pulls anything outside edgeR back toward the
-        // centre, so a spawn out there is silently dragged into whatever is on that line
-        if (edgeR > 0 && Math.hypot(x, z) > edgeR - 4) continue;
-        if (!roomy(x, z)) continue;
-        for (let a = 0; a < Math.PI * 2; a += Math.PI / 12) {
-          const d = sight(x, z, a, 46);
-          if (!pick || d > pick.d) pick = { x, z, yaw: a, d };
-        }
+        if (fy === null || Math.abs(fy) > 0.8) continue;        // street level only, never a roof
+        const c8 = clear8(x, z, 12.6);
+        if (c8 < 5) continue;
+        const by = bestYaw(x, z, 40);
+        cands.push({ x, z, yaw: by.yaw, d: by.d, c8, score: c8 * 2 + by.d * 0.5 });
       }
     }
+    // relax in a stated order and record which bar had to give
+    const tiers = [
+      { rad: 10.0, sight: 30, label: '10 m clear + 30 m view' },
+      { rad: 8.0, sight: 30, label: '8 m clear + 30 m view' },
+      { rad: 8.0, sight: 25, label: '8 m clear + 25 m view' },
+      { rad: 6.5, sight: 20, label: '6.5 m clear + 20 m view' },
+    ];
+    let pick = null;
+    for (const t of tiers) {
+      for (const c of cands) {
+        if (c.c8 < t.rad || c.d < t.sight) continue;
+        if (!pick || c.score > pick.score) pick = { x: c.x, z: c.z, yaw: c.yaw, d: c.d, c8: c.c8, score: c.score, tier: t.label };
+      }
+      if (pick) break;
+    }
+    if (!pick && cands.length) {
+      cands.sort((a, b) => b.score - a.score);
+      pick = Object.assign({ tier: 'best available (no tier passed)' }, cands[0]);
+    }
+    cands.sort((a, b) => (b.score - a.score) || (b.d - a.d) || (b.nc - a.nc));
+    SPAWN_TOP = cands.slice(0, 6).map(c => ({ x: +c.x.toFixed(1), z: +c.z.toFixed(1), c8: +c.c8.toFixed(1), d: +c.d.toFixed(1) }));
+    SPAWN_NOTE = pick ? pick.tier : 'no candidate';
+    if (pick) spawn = [pick.x, 0, pick.z, pick.yaw];
     if (pick) spawn = [pick.x, 0, pick.z, pick.yaw];
   }
   if (!spawn) spawn = [best.x, 0, best.z, best.yaw];
@@ -1194,5 +1258,5 @@ export function buildMapWorld(root, assets, renderer, quality, id) {
   }
   // only cache a spawn from a build that actually had the map's model in memory
   if (spawn && (!LAZY_MAPS[id] || mapAssetLoaded(assets, id))) MAP_SPAWN[id] = spawn.slice();
-  return { statics, sun, groundMesh: g, fog, env: hdri, sky: new THREE.Color(P.sky), envI: P.envI, spawn, edgeR };
+  return { statics, sun, groundMesh: g, fog, env: hdri, sky: new THREE.Color(P.sky), envI: P.envI, spawn, edgeR, spawnNote: SPAWN_NOTE, spawnTop: SPAWN_TOP };
 }
